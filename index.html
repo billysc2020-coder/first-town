@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>最初の街</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; background: #1e2a38; color: #fff;
+    font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    min-height: 100vh; padding: 8px; user-select: none;
+  }
+  h1 { font-size: 18px; margin: 4px 0; }
+  #stats {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    width: 100%; max-width: 480px; margin-bottom: 6px;
+  }
+  .stat { background: #2c3e50; border-radius: 8px; padding: 6px 4px; text-align: center; font-size: 13px; }
+  .stat b { display: block; font-size: 16px; }
+  #title { font-size: 14px; margin: 2px 0 6px; color: #f1c40f; }
+  canvas { width: 100%; max-width: 480px; background: #6ab04c; border-radius: 8px; touch-action: manipulation; }
+  #tools { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; max-width: 480px; margin-top: 8px; justify-content: center; }
+  .tool {
+    flex: 1 1 28%; background: #34495e; border: 2px solid transparent; color: #fff;
+    border-radius: 8px; padding: 8px 2px; font-size: 13px; cursor: pointer;
+  }
+  .tool.sel { border-color: #f1c40f; background: #3d566e; }
+  .tool .e { font-size: 22px; display: block; }
+  #msg { height: 20px; font-size: 13px; color: #ffeaa7; margin-top: 6px; }
+  #reset { margin-top: 10px; background: none; border: 1px solid #7f8c8d; color: #bdc3c7; border-radius: 6px; padding: 4px 10px; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>🏘️ 最初の街</h1>
+<div id="title"></div>
+<div id="stats">
+  <div class="stat">💰 お金<b id="s-money"></b></div>
+  <div class="stat">👥 人口<b id="s-pop"></b></div>
+  <div class="stat">🍚 食料<b id="s-food"></b></div>
+  <div class="stat">🏠 住める人数<b id="s-cap"></b></div>
+  <div class="stat">😊 幸福度<b id="s-hap"></b></div>
+  <div class="stat">📈 収入/秒<b id="s-inc"></b></div>
+</div>
+<canvas id="c" width="480" height="360"></canvas>
+<div id="msg"></div>
+<div id="tools"></div>
+<button id="reset">最初からやり直す</button>
+
+<script>
+const W = 12, H = 9, T = 40;
+const BUILDINGS = {
+  house:   { e: '🏠', name: '家',   cost: 50,  desc: '4人まで住める' },
+  farm:    { e: '🌾', name: '畑',   cost: 30,  desc: '食料+2/秒' },
+  shop:    { e: '🏪', name: '店',   cost: 80,  desc: '人が多いほど稼ぐ' },
+  park:    { e: '🌳', name: '公園', cost: 40,  desc: '幸福度+8' },
+  factory: { e: '🏭', name: '工場', cost: 120, desc: '収入+8(人口3人〜) 幸福度-10' },
+  bulldoze:{ e: '🧹', name: '撤去', cost: 0,   desc: '半額で返金' },
+};
+const LEVELS = [[0,'空き地'],[1,'集落'],[10,'村'],[30,'町'],[80,'市'],[150,'大都市']];
+const KEY = 'first-town-save';
+
+let state, tool = 'house', stat = {};
+
+function fresh() {
+  return { grid: Array(W * H).fill(null), money: 300, pop: 0, food: 20, tick: 0 };
+}
+function load() {
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.grid && s.grid.length === W * H) return s; } catch (e) {}
+  return fresh();
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+
+function count(type) { return state.grid.filter(t => t === type).length; }
+
+function compute() {
+  const houses = count('house'), farms = count('farm'), shops = count('shop'),
+        parks = count('park'), factories = count('factory');
+  const cap = houses * 4;
+  let hap = 50 + parks * 8 - factories * 10 + (state.food > 0 ? 10 : -30);
+  if (state.pop > cap) hap -= 10;
+  hap = Math.max(0, Math.min(100, hap));
+  const income = state.pop * 1 + shops * Math.min(5, state.pop / 2) +
+                 (state.pop >= 3 ? factories * 8 : 0);
+  return { houses, farms, cap, hap, income };
+}
+
+function step() {
+  const c = compute();
+  state.tick++;
+  state.food += count('farm') * 2 - state.pop * 0.5;
+  if (state.food < 0) state.food = 0;
+  state.money += c.income;
+  if (state.food <= 0 && state.pop > 0) {
+    state.pop--; say('食料が足りず、人が減っています…');
+  } else if (state.pop < c.cap && c.hap >= 30 && state.tick % 2 === 0) {
+    state.pop++;
+  } else if (state.pop > c.cap) {
+    state.pop--;
+  }
+  render(); save();
+}
+
+function say(t) { $('msg').textContent = t; clearTimeout(say.t); say.t = setTimeout(() => $('msg').textContent = '', 2500); }
+
+function levelName() {
+  let n = LEVELS[0][1];
+  for (const [p, name] of LEVELS) if (state.pop >= p) n = name;
+  return n;
+}
+
+function render() {
+  const c = compute();
+  $('s-money').textContent = '¥' + Math.floor(state.money);
+  $('s-pop').textContent = state.pop;
+  $('s-food').textContent = Math.floor(state.food);
+  $('s-cap').textContent = c.cap;
+  $('s-hap').textContent = c.hap + '%';
+  $('s-inc').textContent = '+' + c.income.toFixed(1);
+  $('title').textContent = '今の街: ' + levelName();
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.font = '28px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    ctx.fillStyle = (x + y) % 2 ? '#6ab04c' : '#7bc058';
+    ctx.fillRect(x * T, y * T, T, T);
+    const b = state.grid[y * W + x];
+    if (b) { ctx.fillStyle = '#000'; ctx.fillText(BUILDINGS[b].e, x * T + T / 2, y * T + T / 2 + 2); }
+  }
+  document.querySelectorAll('.tool').forEach(el => el.classList.toggle('sel', el.dataset.t === tool));
+}
+
+function place(x, y) {
+  const i = y * W + x, cur = state.grid[i];
+  if (tool === 'bulldoze') {
+    if (!cur) return;
+    state.money += BUILDINGS[cur].cost / 2; state.grid[i] = null;
+    say(BUILDINGS[cur].name + 'を撤去しました');
+  } else {
+    if (cur) return say('すでに建物があります');
+    const b = BUILDINGS[tool];
+    if (state.money < b.cost) return say('お金が足りません');
+    state.money -= b.cost; state.grid[i] = tool;
+  }
+  render(); save();
+}
+
+cv.addEventListener('pointerdown', e => {
+  const r = cv.getBoundingClientRect();
+  const x = Math.floor((e.clientX - r.left) / r.width * W);
+  const y = Math.floor((e.clientY - r.top) / r.height * H);
+  if (x >= 0 && x < W && y >= 0 && y < H) place(x, y);
+});
+
+const toolsEl = $('tools');
+for (const [k, b] of Object.entries(BUILDINGS)) {
+  const el = document.createElement('button');
+  el.className = 'tool'; el.dataset.t = k;
+  el.innerHTML = `<span class="e">${b.e}</span>${b.name}${b.cost ? ' ¥' + b.cost : ''}`;
+  el.onclick = () => { tool = k; say(b.name + ': ' + b.desc); render(); };
+  toolsEl.appendChild(el);
+}
+$('reset').onclick = () => {
+  if (confirm('街を最初からやり直しますか?')) { state = fresh(); render(); save(); }
+};
+
+state = load();
+render();
+setInterval(step, 1000);
+</script>
+</body>
+</html>
