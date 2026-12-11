@@ -61,6 +61,7 @@ button.mini{padding:2px 8px;font-size:12px;margin-left:auto}
   </div>
   <div class="row">
     <input type="search" id="q" placeholder="住所・駅・メモで検索">
+    <select id="area"><option value="">全エリア</option></select>
     <button id="ftoggle">絞り込み ▾</button>
   </div>
   <div id="filters" hidden>
@@ -122,6 +123,25 @@ function num(v){ const n = parseFloat(String(v||"").replace(/[,，]/g,"")); retu
 function httpsOnly(u){ return /^https:\/\//.test(u||"") ? u : null; }
 function setMsg(t, err){ const m=$("msg"); m.textContent=t||""; m.className=err?"err":""; m.style.display=t?"block":"none"; }
 
+// ---------- area ----------
+const DESIGNATED = ["神戸市","大阪市","堺市","京都市","名古屋市","横浜市","札幌市","福岡市","広島市","仙台市","川崎市","さいたま市","千葉市","相模原市","新潟市","静岡市","浜松市","岡山市","熊本市","北九州市"];
+function areaOf(addr){
+  let a=String(addr||"").replace(/^（[^）]*）/,"").replace(/^\s+/,"").replace(/^(北海道|東京都|(?:大阪|京都)府|.{2,3}県)/,"");
+  let m=a.match(/^([^市郡区]{1,6}郡[^市郡区]{1,5}[町村])/);
+  if(m) return m[1];
+  m=a.match(/^([^市郡区]{1,6}市)([^市郡区]{1,5}区)?/);
+  if(m) return DESIGNATED.includes(m[1]) && m[2] ? m[1]+m[2] : m[1];
+  m=a.match(/^([^市郡区]{1,6}[町村])/);
+  return m ? m[1] : "市町不明";
+}
+function buildAreas(){
+  const sel=$("area"), cur=sel.value, cnt={};
+  rows.forEach(r=>{cnt[r._area]=(cnt[r._area]||0)+1;});
+  const names=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]||a.localeCompare(b,"ja"));
+  sel.replaceChildren(h("option",{value:""},"全エリア ("+rows.length+")"),...names.map(n=>h("option",{value:n},n+" ("+cnt[n]+")")));
+  sel.value = cnt[cur] ? cur : "";
+}
+
 // ---------- sheet loading ----------
 function parsePayload(r){
   let p = r && (r.payload!==undefined ? r.payload : r);
@@ -156,10 +176,13 @@ async function load(){
     rows = vals.slice(1).filter(r=>r.some(c=>c)).map((r,i)=>{
       const o={}; head.forEach((k,j)=>o[k]=r[j]||"");
       o._url = o["詳細URL"] || "";
+      o._area = areaOf(o["所在地"]);
+      if(o._area==="市町不明"){ const m=(o["要確認・理由"]||"").match(/推定[：:]\s*([^\s、,]{1,6}[市町村])/); if(m) o._area=m[1]+"(推定)"; }
       o._id = hash(o._url || (o["所在地"]+"|"+o["価格(万円)"]+"|"+o["日付"]));
       return o;
     });
     setMsg(rows.length?"":"このタブに物件がありません。");
+    buildAreas();
     render();
   }catch(e){
     setMsg("読み込みに失敗しました: "+(e.message||e.code||e), true);
@@ -192,6 +215,7 @@ function filtered(){
     const s=(marks[r._id]||{}).status||"未確認";
     if(st && s!==st) return false;
     if(!st && hide && s==="見送り") return false;
+    if($("area").value && r._area!==$("area").value) return false;
     const vwv=$("vw").value, seen=!!(marks[r._id]||{}).viewed;
     if(vwv==="no" && seen) return false;
     if(vwv==="yes" && !seen) return false;
@@ -239,7 +263,7 @@ function card(r){
   ta.addEventListener("change",()=>{save(r._id,{memo:ta.value}); saved.textContent="保存しました";});
   const reason=r["要確認・理由"], old=r["旧耐震"], eva=r["利回り評価"];
   return h("div",{class:"card s-"+s},
-    h("div",{class:"top"},h("span",null,(r["日付"]||"")+" ・ "+(r["サイト名"]||"")),h("span",{class:"seen "+(seen?"yes":"no")},seen?"✓ 閲覧済":"● 未閲覧")),
+    h("div",{class:"top"},h("span",null,(r["日付"]||"")+" ・ "+r._area+" ・ "+(r["サイト名"]||"")),h("span",{class:"seen "+(seen?"yes":"no")},seen?"✓ 閲覧済":"● 未閲覧")),
     h("div",{class:"addr"},r["所在地"]||"(所在地不明)"),
     h("div",{class:"price"},price!=null?price.toLocaleString():"-",h("span",null," 万円")),
     h("div",{class:"facts"},...facts.map(f=>h("span",null,f))),
@@ -263,7 +287,7 @@ function buildUi(){
     st.append(h("option",{value:""},"すべての状況"),...STATUSES.map(s=>h("option",{value:s},s)));
   }
 }
-["q","st","vw","sort","pmax","ymin","hide"].forEach(id=>$(id).addEventListener("input",render));
+["q","area","st","vw","sort","pmax","ymin","hide"].forEach(id=>$(id).addEventListener("input",render));
 $("reload").addEventListener("click",load);
 $("ftoggle").addEventListener("click",()=>{const f=$("filters");f.hidden=!f.hidden;$("ftoggle").textContent=f.hidden?"絞り込み ▾":"絞り込み ▴";});
 $("cfg").addEventListener("click",()=>{
