@@ -34,6 +34,8 @@ main{padding:12px;max-width:1500px;margin:0 auto}
 .card.s-内見予定{border-left-color:var(--accent)}
 .card.s-見送り{opacity:.6}
 .top{display:flex;justify-content:space-between;gap:8px;color:var(--sub);font-size:13px}
+.rng span{font-size:13px;color:var(--sub)}
+.rng input{width:76px}
 .qmode{display:flex;gap:8px;align-items:center}
 .seen{font-weight:600}
 .seen.no{color:#2a6fdb}
@@ -82,6 +84,12 @@ button.mini{padding:2px 8px;font-size:12px;margin-left:auto}
         <option value="tsubo">坪単価が安い順</option>
         <option value="walk">駅徒歩が近い順</option>
       </select>
+    </div>
+    <div class="row rng">
+      <span>土地(㎡)</span>
+      <input type="number" id="lmin" placeholder="下限" inputmode="decimal">〜<input type="number" id="lmax" placeholder="上限" inputmode="decimal">
+      <span>建物(㎡)</span>
+      <input type="number" id="bmin" placeholder="下限" inputmode="decimal">〜<input type="number" id="bmax" placeholder="上限" inputmode="decimal">
     </div>
     <div class="row">
       <input type="number" id="pmax" placeholder="価格上限(万)" inputmode="numeric">
@@ -218,6 +226,11 @@ function filtered(){
     if(st && s!==st) return false;
     if(!st && hide && s==="見送り") return false;
     if($("area").value && r._area!==$("area").value) return false;
+    const lv=num(r["土地(㎡)"]), bv=num(r["建物(㎡)"]);
+    for(const [id,v,lo] of [["lmin",lv,1],["lmax",lv,0],["bmin",bv,1],["bmax",bv,0]]){
+      const lim=num($(id).value); if(lim==null) continue;
+      if(v==null || (lo ? v<lim : v>lim)) return false;
+    }
     const vwv=$("vw").value, seen=!!(marks[r._id]||{}).viewed;
     if(vwv==="no" && seen) return false;
     if(vwv==="yes" && !seen) return false;
@@ -294,7 +307,7 @@ function buildUi(){
     st.append(h("option",{value:""},"すべての状況"),...STATUSES.map(s=>h("option",{value:s},s)));
   }
 }
-["q","area","st","vw","sort","pmax","ymin","hide"].forEach(id=>$(id).addEventListener("input",render));
+["lmin","lmax","bmin","bmax","q","area","st","vw","sort","pmax","ymin","hide"].forEach(id=>$(id).addEventListener("input",render));
 $("reload").addEventListener("click",load);
 document.querySelectorAll('input[name=qm]').forEach(el=>{
   try{ if(localStorage.getItem("qm")===el.value) el.checked=true; }catch(e){}
