@@ -17,3 +17,6 @@
 ## 最近の更新
 (収集のたびに新しい順で先頭に追記。直近20件まで)
 - 2026-12-11: 日銀1.5%利上げ報道、首都圏賃料上昇、令和9年度税制改正要望、相続登記期限(2027/3末)、セーフティネット法改正を追加(market-news/2026-12.md, law-tax/2026-tax-and-law.md)
+
+## 閲覧ページ
+- [2026年12月の収集結果(Claude Artifact・非公開)](https://claude.ai/artifact/NX8VA2uMfDJMAZU3zTCEkg)
