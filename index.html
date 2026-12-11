@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>物件ウォッチ管理</title>
+<meta name="claude:search" content="新着物件を一覧で確認し、状況(気になる・問合せ済・見送りなど)とメモを付けて管理するページ。スプレッドシートに溜まった物件をカード形式で表示し、検索・絞り込み・並び替えができる。スマホとパソコンの両方で使える。物件管理ボード、物件トラッカーとも呼べる。">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#222;--sub:#6b6b66;--line:#e3e1da;--accent:#1f6f5c;--warn:#b4570a;--bad:#a32d2d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 14px}
+h1{font-size:17px;margin:0 0 8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+h1 small{font-weight:400;color:var(--sub);font-size:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row+.row{margin-top:8px}
+input,select,textarea,button{font:inherit;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);padding:7px 9px;min-width:0}
+input[type=search]{flex:1 1 180px}
+input[type=number]{width:96px}
+button{cursor:pointer}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+.tabs button{border-radius:999px;padding:5px 12px}
+.tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+label.chk{display:flex;align-items:center;gap:5px;color:var(--sub);font-size:13px}
+main{padding:14px;max-width:1400px;margin:0 auto}
+#msg{color:var(--sub);padding:20px 4px}
+#msg.err{color:var(--bad)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;border-left:5px solid var(--line)}
+.card.s-気になる{border-left-color:#d4a017}
+.card.s-問合せ済{border-left-color:#2a6fdb}
+.card.s-内見予定{border-left-color:var(--accent)}
+.card.s-見送り{opacity:.6}
+.top{display:flex;justify-content:space-between;gap:8px;color:var(--sub);font-size:12px}
+.addr{font-weight:600;font-size:15px;word-break:break-all}
+.price{font-size:20px;font-weight:700}
+.price span{font-size:12px;font-weight:400;color:var(--sub)}
+.facts{display:flex;flex-wrap:wrap;gap:5px}
+.facts span{background:#f0efe9;border-radius:6px;padding:2px 7px;font-size:12px}
+.flag{font-size:12px;color:var(--warn)}
+.flag.bad{color:var(--bad)}
+.links{display:flex;gap:10px;flex-wrap:wrap;font-size:13px}
+.links a{color:var(--accent)}
+.edit{display:flex;flex-direction:column;gap:6px;margin-top:auto}
+.edit textarea{width:100%;min-height:52px;resize:vertical;font-size:14px}
+.saved{font-size:11px;color:var(--sub);min-height:14px}
+@media (max-width:600px){main{padding:10px}.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>🏠 物件ウォッチ管理 <small id="count"></small></h1>
+  <div class="row tabs" id="tabs"></div>
+  <div class="row">
+    <input type="search" id="q" placeholder="住所・駅・サイトで検索">
+    <select id="st"></select>
+    <select id="sort">
+      <option value="date">新しい順</option>
+      <option value="price">価格が安い順</option>
+      <option value="yield">利回りが高い順</option>
+      <option value="tsubo">坪単価が安い順</option>
+      <option value="walk">駅徒歩が近い順</option>
+    </select>
+  </div>
+  <div class="row">
+    <input type="number" id="pmax" placeholder="価格上限(万)" inputmode="numeric">
+    <input type="number" id="ymin" placeholder="利回り下限(%)" inputmode="decimal">
+    <label class="chk"><input type="checkbox" id="hide" checked>見送りを隠す</label>
+    <button id="reload" class="primary">再読み込み</button>
+    <button id="cfg" title="スプレッドシートの設定">設定</button>
+  </div>
+</header>
+<main>
+  <div id="msg">読み込み中…</div>
+  <div class="grid" id="list"></div>
+</main>
+
+<script>
+const DEFAULT_SHEET = "1pTxMpHbvfF1fKxESfqgPRXSAiRZvUnxp2iuaNOsP1l4";
+const TABS = ["物件一覧","未通知","対象外"];
+const STATUSES = ["未確認","気になる","問合せ済","内見予定","見送り"];
+const SERVER = "Google Sheets";
+
+let sheetId = DEFAULT_SHEET;
+try{ sheetId = localStorage.getItem("sheetId") || DEFAULT_SHEET; }catch(e){}
+let tab = TABS[0];
+let rows = [];           // current tab's records
+let marks = {};          // docId -> {status, memo}
+let db = null, mcp = null;
+const $ = id => document.getElementById(id);
+
+function h(tag, props, ...kids){
+  const e = document.createElement(tag);
+  for(const k in (props||{})){
+    if(k==="class") e.className = props[k];
+    else if(k.startsWith("on")) e.addEventListener(k.slice(2), props[k]);
+    else e.setAttribute(k, props[k]);
+  }
+  for(const c of kids){ if(c==null||c===false) continue; e.append(c.nodeType?c:document.createTextNode(String(c))); }
+  return e;
+}
+function hash(s){ let a=5381,b=52711; for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=((a<<5)+a)^c;b=((b<<5)+b+c)|0;} return (a>>>0).toString(36)+(b>>>0).toString(36); }
+function num(v){ const n = parseFloat(String(v||"").replace(/[,，]/g,"")); return isNaN(n)?null:n; }
+function httpsOnly(u){ return /^https:\/\//.test(u||"") ? u : null; }
+function setMsg(t, err){ const m=$("msg"); m.textContent=t||""; m.className=err?"err":""; m.style.display=t?"block":"none"; }
+
+// ---------- sheet loading ----------
+function parsePayload(r){
+  let p = r && (r.payload!==undefined ? r.payload : r);
+  if(typeof p==="string"){ try{p=JSON.parse(p);}catch(e){} }
+  if(p && p.values) return p.values;
+  if(p && p.content && p.content.values) return p.content.values;
+  if(p && Array.isArray(p.content)){ // text content blocks
+    for(const c of p.content){ try{ const j=JSON.parse(c.text); if(j.values) return j.values; if(j.content&&j.content.values) return j.content.values; }catch(e){} }
+  }
+  return null;
+}
+async function fetchTab(name){
+  const input = {spreadsheetId: sheetId, range: "'"+name+"'!A1:AB3000"};
+  let res;
+  try{
+    if(typeof mcp.server==="function"){ const s = await mcp.server(SERVER); res = await s.get_values(input); }
+    else res = await mcp.callTool(SERVER,"get_values",input);
+  }catch(e1){
+    res = await mcp.callTool(SERVER,"get_values",input);
+  }
+  const vals = parsePayload(res);
+  if(!vals) throw new Error("シートの内容を読み取れませんでした");
+  return vals;
+}
+async function load(){
+  setMsg("スプレッドシートを読み込み中…");
+  $("list").replaceChildren();
+  if(!mcp){ setMsg("Googleスプレッドシートに接続できません(コネクタの許可が必要です)。", true); return; }
+  try{
+    const vals = await fetchTab(tab);
+    const head = vals[0]||[];
+    rows = vals.slice(1).filter(r=>r.some(c=>c)).map((r,i)=>{
+      const o={}; head.forEach((k,j)=>o[k]=r[j]||"");
+      o._url = o["詳細URL"] || "";
+      o._id = hash(o._url || (o["所在地"]+"|"+o["価格(万円)"]+"|"+o["日付"]));
+      return o;
+    });
+    setMsg(rows.length?"":"このタブに物件がありません。");
+    render();
+  }catch(e){
+    setMsg("読み込みに失敗しました: "+(e.message||e.code||e), true);
+  }
+}
+
+// ---------- marks (shared db) ----------
+function save(id, patch){
+  const cur = Object.assign({status:"未確認",memo:""}, marks[id]||{}, patch, {updated: new Date().toISOString()});
+  marks[id]=cur;
+  if(!db) return;
+  db.doc("props/"+id).set(cur).catch(()=>{});
+}
+function startDb(){
+  if(!db) return;
+  db.collection("props").onSnapshot(snap=>{
+    const m={};
+    snap.docs.forEach(d=>{ m[d.id]=d.data(); });
+    marks=m;
+    const a=document.activeElement;
+    if(a && (a.tagName==="TEXTAREA")) { renderStats(); return; } // don't disturb typing
+    render();
+  }, ()=>{});
+}
+
+// ---------- render ----------
+function filtered(){
+  const q=$("q").value.trim().toLowerCase(), st=$("st").value, pmax=num($("pmax").value), ymin=num($("ymin").value), hide=$("hide").checked;
+  let out = rows.filter(r=>{
+    const s=(marks[r._id]||{}).status||"未確認";
+    if(st && s!==st) return false;
+    if(!st && hide && s==="見送り") return false;
+    if(q && !(r["所在地"]+" "+r["最寄駅"]+" "+r["サイト名"]+" "+((marks[r._id]||{}).memo||"")).toLowerCase().includes(q)) return false;
+    if(pmax!=null && (num(r["価格(万円)"])==null || num(r["価格(万円)"])>pmax)) return false;
+    if(ymin!=null && (num(r["表面利回り(%)"])==null || num(r["表面利回り(%)"])<ymin)) return false;
+    return true;
+  });
+  const key=$("sort").value, big=1e12;
+  const f={
+    date:r=>-(Date.parse((r["日付"]||"").replace(/\//g,"-"))||0),
+    price:r=>num(r["価格(万円)"])??big,
+    yield:r=>-(num(r["表面利回り(%)"])??-1),
+    tsubo:r=>num(r["土地坪単価(万円)"])??big,
+    walk:r=>num(r["徒歩(分)"])??big
+  }[key];
+  return out.map((r,i)=>[r,i]).sort((a,b)=>(f(a[0])-f(b[0]))||(a[1]-b[1])).map(x=>x[0]);
+}
+function renderStats(){
+  const total=rows.length, shown=filtered().length;
+  $("count").textContent = total? `${shown} / ${total}件` : "";
+}
+function card(r){
+  const m = marks[r._id]||{}, s=m.status||"未確認";
+  const price=num(r["価格(万円)"]), y=r["表面利回り(%)"], t=r["土地坪単価(万円)"];
+  const facts=[];
+  if(y) facts.push("利回り "+y+"%");
+  if(t) facts.push("坪 "+t+"万");
+  if(r["最寄駅"]) facts.push(r["最寄駅"]+(r["徒歩(分)"]?" 徒歩"+r["徒歩(分)"]+"分":""));
+  if(r["築年月"]) facts.push("築 "+r["築年月"]);
+  if(r["土地(㎡)"]) facts.push("土地 "+r["土地(㎡)"]+"㎡");
+  if(r["建物(㎡)"]) facts.push("建物 "+r["建物(㎡)"]+"㎡");
+  if(r["種別"]) facts.push(r["種別"]);
+  const links=[];
+  const main=httpsOnly(r._url); if(main) links.push(h("a",{href:main,target:"_blank",rel:"noopener"},"詳細を開く"));
+  (r["他のURL"]||"").split(/\s+/).map(httpsOnly).filter(Boolean).forEach((u,i)=>links.push(h("a",{href:u,target:"_blank",rel:"noopener"},"他サイト"+(i+1))));
+  const sel=h("select",{onchange:e=>{save(r._id,{status:e.target.value}); render();}},
+    ...STATUSES.map(x=>{const o=h("option",{value:x},x); if(x===s) o.selected=true; return o;}));
+  const ta=h("textarea",{placeholder:"メモ(問合せ内容、気づきなど)"}); ta.value=m.memo||"";
+  const saved=h("div",{class:"saved"});
+  ta.addEventListener("change",()=>{save(r._id,{memo:ta.value}); saved.textContent="保存しました";});
+  const reason=r["要確認・理由"], old=r["旧耐震"], eva=r["利回り評価"];
+  return h("div",{class:"card s-"+s},
+    h("div",{class:"top"},h("span",null,(r["日付"]||"")+" ・ "+(r["サイト名"]||"")),h("span",null,r["判定"]||"")),
+    h("div",{class:"addr"},r["所在地"]||"(所在地不明)"),
+    h("div",{class:"price"},price!=null?price.toLocaleString():"-",h("span",null," 万円")),
+    h("div",{class:"facts"},...facts.map(f=>h("span",null,f))),
+    old && h("div",{class:"flag"},"⚠ "+old),
+    eva && h("div",{class:"flag"},"利回り評価: "+eva),
+    reason && h("div",{class:"flag"+(r["判定"]==="対象外"?" bad":"")},reason),
+    h("div",{class:"links"},...links),
+    h("div",{class:"edit"},sel,ta,saved));
+}
+function render(){
+  renderStats();
+  const list=filtered();
+  const box=$("list"); box.replaceChildren(...list.map(card));
+  if(rows.length && !list.length) setMsg("条件に合う物件がありません。"); else if(rows.length) setMsg("");
+}
+
+// ---------- ui wiring ----------
+function buildUi(){
+  $("tabs").replaceChildren(...TABS.map(t=>h("button",{class:t===tab?"on":"",onclick:()=>{tab=t;buildUi();load();}},t)));
+  const st=$("st"); if(!st.options.length){
+    st.append(h("option",{value:""},"すべての状況"),...STATUSES.map(s=>h("option",{value:s},s)));
+  }
+}
+["q","st","sort","pmax","ymin","hide"].forEach(id=>$(id).addEventListener("input",render));
+$("reload").addEventListener("click",load);
+$("cfg").addEventListener("click",()=>{
+  const box=$("cfgbox"); if(box){box.remove();return;}
+  const inp=h("input",{type:"text",value:sheetId,style:"flex:1 1 260px"});
+  const b=h("div",{id:"cfgbox",class:"row"},
+    h("span",{class:"saved"},"スプレッドシートID:"),inp,
+    h("button",{class:"primary",onclick:()=>{const x=inp.value.trim(); if(x){sheetId=x; try{localStorage.setItem("sheetId",x);}catch(e){} b.remove(); load();}}},"保存して再読み込み"));
+  document.querySelector("header").append(b);
+});
+buildUi();
+
+(async()=>{
+  try{ db = await claude.use("db"); }catch(e){ db=null; }
+  startDb();
+  try{ mcp = await claude.use("mcp"); }catch(e){ mcp=null; }
+  load();
+})();
+</script>
+</body>
+</html>
