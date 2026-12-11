@@ -9,74 +9,83 @@
 :root{--bg:#f6f5f1;--card:#fff;--ink:#222;--sub:#6b6b66;--line:#e3e1da;--accent:#1f6f5c;--warn:#b4570a;--bad:#a32d2d}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
-header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 14px}
-h1{font-size:17px;margin:0 0 8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header{background:var(--bg);border-bottom:1px solid var(--line);padding:6px 12px}
+#filters[hidden]{display:none}
+.top1{justify-content:space-between}
+h1{font-size:15px;margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 h1 small{font-weight:400;color:var(--sub);font-size:12px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.row+.row{margin-top:8px}
+.row+.row,#filters{margin-top:6px}
 input,select,textarea,button{font:inherit;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);padding:7px 9px;min-width:0}
 input[type=search]{flex:1 1 180px}
 input[type=number]{width:96px}
 button{cursor:pointer}
 button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
-.tabs button{border-radius:999px;padding:5px 12px}
+.tabs button{border-radius:999px;padding:3px 10px;font-size:13px}
 .tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 label.chk{display:flex;align-items:center;gap:5px;color:var(--sub);font-size:13px}
-main{padding:14px;max-width:1400px;margin:0 auto}
+main{padding:12px;max-width:1500px;margin:0 auto}
 #msg{color:var(--sub);padding:20px 4px}
 #msg.err{color:var(--bad)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;border-left:5px solid var(--line)}
 .card.s-気になる{border-left-color:#d4a017}
 .card.s-問合せ済{border-left-color:#2a6fdb}
 .card.s-内見予定{border-left-color:var(--accent)}
 .card.s-見送り{opacity:.6}
-.top{display:flex;justify-content:space-between;gap:8px;color:var(--sub);font-size:12px}
+.top{display:flex;justify-content:space-between;gap:8px;color:var(--sub);font-size:13px}
 .seen{font-weight:600}
 .seen.no{color:#2a6fdb}
 .seen.yes{color:var(--sub)}
 button.mini{padding:2px 8px;font-size:12px;margin-left:auto}
-.addr{font-weight:600;font-size:15px;word-break:break-all}
-.price{font-size:20px;font-weight:700}
+.addr{font-weight:700;font-size:17px;word-break:break-all}
+.price{font-size:26px;line-height:1.2;font-weight:700}
 .price span{font-size:12px;font-weight:400;color:var(--sub)}
 .facts{display:flex;flex-wrap:wrap;gap:5px}
-.facts span{background:#f0efe9;border-radius:6px;padding:2px 7px;font-size:12px}
+.facts span{background:#f0efe9;border-radius:6px;padding:3px 8px;font-size:13.5px}
 .flag{font-size:12px;color:var(--warn)}
 .flag.bad{color:var(--bad)}
-.links{display:flex;gap:10px;flex-wrap:wrap;font-size:13px}
+.links{display:flex;gap:10px;flex-wrap:wrap;font-size:14px;align-items:center}
 .links a{color:var(--accent)}
 .edit{display:flex;flex-direction:column;gap:6px;margin-top:auto}
 .edit textarea{width:100%;min-height:52px;resize:vertical;font-size:14px}
 .saved{font-size:11px;color:var(--sub);min-height:14px}
-@media (max-width:600px){main{padding:10px}.grid{grid-template-columns:1fr}}
+@media (max-width:600px){main{padding:8px}h1 small{display:block}.grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <header>
-  <h1>🏠 物件ウォッチ管理 <small id="count"></small></h1>
-  <div class="row tabs" id="tabs"></div>
-  <div class="row">
-    <input type="search" id="q" placeholder="住所・駅・サイトで検索">
-    <select id="st"></select>
-    <select id="vw">
-      <option value="">閲覧: すべて</option>
-      <option value="no">未閲覧のみ</option>
-      <option value="yes">閲覧済のみ</option>
-    </select>
-    <select id="sort">
-      <option value="date">新しい順</option>
-      <option value="price">価格が安い順</option>
-      <option value="yield">利回りが高い順</option>
-      <option value="tsubo">坪単価が安い順</option>
-      <option value="walk">駅徒歩が近い順</option>
-    </select>
+  <div class="row top1">
+    <h1>🏠 物件管理 <small id="count"></small></h1>
+    <div class="row tabs" id="tabs"></div>
   </div>
   <div class="row">
-    <input type="number" id="pmax" placeholder="価格上限(万)" inputmode="numeric">
-    <input type="number" id="ymin" placeholder="利回り下限(%)" inputmode="decimal">
-    <label class="chk"><input type="checkbox" id="hide" checked>見送りを隠す</label>
-    <button id="reload" class="primary">再読み込み</button>
-    <button id="cfg" title="スプレッドシートの設定">設定</button>
+    <input type="search" id="q" placeholder="住所・駅・メモで検索">
+    <button id="ftoggle">絞り込み ▾</button>
+  </div>
+  <div id="filters" hidden>
+    <div class="row">
+      <select id="st"></select>
+      <select id="vw">
+        <option value="">閲覧: すべて</option>
+        <option value="no">未閲覧のみ</option>
+        <option value="yes">閲覧済のみ</option>
+      </select>
+      <select id="sort">
+        <option value="date">新しい順</option>
+        <option value="price">価格が安い順</option>
+        <option value="yield">利回りが高い順</option>
+        <option value="tsubo">坪単価が安い順</option>
+        <option value="walk">駅徒歩が近い順</option>
+      </select>
+    </div>
+    <div class="row">
+      <input type="number" id="pmax" placeholder="価格上限(万)" inputmode="numeric">
+      <input type="number" id="ymin" placeholder="利回り下限(%)" inputmode="decimal">
+      <label class="chk"><input type="checkbox" id="hide" checked>見送りを隠す</label>
+      <button id="reload" class="primary">再読み込み</button>
+      <button id="cfg" title="スプレッドシートの設定">設定</button>
+    </div>
   </div>
 </header>
 <main>
@@ -256,6 +265,7 @@ function buildUi(){
 }
 ["q","st","vw","sort","pmax","ymin","hide"].forEach(id=>$(id).addEventListener("input",render));
 $("reload").addEventListener("click",load);
+$("ftoggle").addEventListener("click",()=>{const f=$("filters");f.hidden=!f.hidden;$("ftoggle").textContent=f.hidden?"絞り込み ▾":"絞り込み ▴";});
 $("cfg").addEventListener("click",()=>{
   const box=$("cfgbox"); if(box){box.remove();return;}
   const inp=h("input",{type:"text",value:sheetId,style:"flex:1 1 260px"});
