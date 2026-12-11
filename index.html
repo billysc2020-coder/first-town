@@ -60,9 +60,10 @@ button.mini{padding:2px 8px;font-size:12px;margin-left:auto}
     <div class="row tabs" id="tabs"></div>
   </div>
   <div class="row">
-    <input type="search" id="q" placeholder="住所・駅・メモで検索">
+    <input type="search" id="q" placeholder="キーワード検索(住所・駅・サイト・メモなど)">
     <select id="area"><option value="">全エリア</option></select>
     <button id="ftoggle">絞り込み ▾</button>
+    <button id="reload" class="primary">↻ 再読み込み</button>
   </div>
   <div id="filters" hidden>
     <div class="row">
@@ -84,7 +85,6 @@ button.mini{padding:2px 8px;font-size:12px;margin-left:auto}
       <input type="number" id="pmax" placeholder="価格上限(万)" inputmode="numeric">
       <input type="number" id="ymin" placeholder="利回り下限(%)" inputmode="decimal">
       <label class="chk"><input type="checkbox" id="hide" checked>見送りを隠す</label>
-      <button id="reload" class="primary">再読み込み</button>
       <button id="cfg" title="スプレッドシートの設定">設定</button>
     </div>
   </div>
@@ -219,7 +219,11 @@ function filtered(){
     const vwv=$("vw").value, seen=!!(marks[r._id]||{}).viewed;
     if(vwv==="no" && seen) return false;
     if(vwv==="yes" && !seen) return false;
-    if(q && !(r["所在地"]+" "+r["最寄駅"]+" "+r["サイト名"]+" "+((marks[r._id]||{}).memo||"")).toLowerCase().includes(q)) return false;
+    if(q){
+      if(!r._text) r._text=Object.keys(r).filter(k=>k[0]!=="_" && !/URL/.test(k)).map(k=>r[k]).join(" ").toLowerCase()+" "+r._area.toLowerCase();
+      const hay=r._text+" "+((marks[r._id]||{}).memo||"").toLowerCase();
+      if(!q.split(/\s+/).every(w=>hay.includes(w))) return false;
+    }
     if(pmax!=null && (num(r["価格(万円)"])==null || num(r["価格(万円)"])>pmax)) return false;
     if(ymin!=null && (num(r["表面利回り(%)"])==null || num(r["表面利回り(%)"])<ymin)) return false;
     return true;
