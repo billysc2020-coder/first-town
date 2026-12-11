@@ -34,6 +34,7 @@ main{padding:12px;max-width:1500px;margin:0 auto}
 .card.s-内見予定{border-left-color:var(--accent)}
 .card.s-見送り{opacity:.6}
 .top{display:flex;justify-content:space-between;gap:8px;color:var(--sub);font-size:13px}
+.qmode{display:flex;gap:8px;align-items:center}
 .seen{font-weight:600}
 .seen.no{color:#2a6fdb}
 .seen.yes{color:var(--sub)}
@@ -61,6 +62,7 @@ button.mini{padding:2px 8px;font-size:12px;margin-left:auto}
   </div>
   <div class="row">
     <input type="search" id="q" placeholder="キーワード検索(住所・駅・サイト・メモなど)">
+    <span class="qmode"><label class="chk"><input type="radio" name="qm" value="and" checked>AND</label><label class="chk"><input type="radio" name="qm" value="or">OR</label></span>
     <select id="area"><option value="">全エリア</option></select>
     <button id="ftoggle">絞り込み ▾</button>
     <button id="reload" class="primary">↻ 再読み込み</button>
@@ -222,7 +224,8 @@ function filtered(){
     if(q){
       if(!r._text) r._text=Object.keys(r).filter(k=>k[0]!=="_" && !/URL/.test(k)).map(k=>r[k]).join(" ").toLowerCase()+" "+r._area.toLowerCase();
       const hay=r._text+" "+((marks[r._id]||{}).memo||"").toLowerCase();
-      if(!q.split(/\s+/).every(w=>hay.includes(w))) return false;
+      const ws=q.split(/\s+/), orMode=document.querySelector('input[name=qm]:checked').value==="or";
+      if(!(orMode ? ws.some(w=>hay.includes(w)) : ws.every(w=>hay.includes(w)))) return false;
     }
     if(pmax!=null && (num(r["価格(万円)"])==null || num(r["価格(万円)"])>pmax)) return false;
     if(ymin!=null && (num(r["表面利回り(%)"])==null || num(r["表面利回り(%)"])<ymin)) return false;
@@ -293,6 +296,10 @@ function buildUi(){
 }
 ["q","area","st","vw","sort","pmax","ymin","hide"].forEach(id=>$(id).addEventListener("input",render));
 $("reload").addEventListener("click",load);
+document.querySelectorAll('input[name=qm]').forEach(el=>{
+  try{ if(localStorage.getItem("qm")===el.value) el.checked=true; }catch(e){}
+  el.addEventListener("change",()=>{ try{localStorage.setItem("qm",el.value);}catch(e){} render(); });
+});
 $("ftoggle").addEventListener("click",()=>{const f=$("filters");f.hidden=!f.hidden;$("ftoggle").textContent=f.hidden?"絞り込み ▾":"絞り込み ▴";});
 $("cfg").addEventListener("click",()=>{
   const box=$("cfgbox"); if(box){box.remove();return;}
