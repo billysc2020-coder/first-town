@@ -36,6 +36,7 @@ main{padding:12px;max-width:1500px;margin:0 auto}
 .top{display:flex;justify-content:space-between;gap:8px;color:var(--sub);font-size:13px}
 .rng span{font-size:13px;color:var(--sub)}
 .rng input{width:76px}
+.stamp{font-size:12px;color:var(--sub);margin:2px 0 4px}
 .qmode{display:flex;gap:8px;align-items:center}
 .seen{font-weight:600}
 .seen.no{color:#2a6fdb}
@@ -62,6 +63,7 @@ button.mini{padding:2px 8px;font-size:12px;margin-left:auto}
     <h1>🏠 物件管理 <small id="count"></small></h1>
     <div class="row tabs" id="tabs"></div>
   </div>
+  <div class="stamp" id="stamp"></div>
   <div class="row">
     <input type="search" id="q" placeholder="キーワード検索(住所・駅・サイト・メモなど)">
     <span class="qmode"><label class="chk"><input type="radio" name="qm" value="and" checked>AND</label><label class="chk"><input type="radio" name="qm" value="or">OR</label></span>
@@ -163,6 +165,48 @@ function buildAreas(){
   sel.value = cnt[cur] ? cur : "";
 }
 
+// ---------- last fetched stamp ----------
+let sheetModified = null, loadedAt = null;
+function fmt(d){
+  return d.toLocaleString("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
+}
+function ago(d){
+  const m=Math.floor((Date.now()-d.getTime())/60000);
+  if(m<1) return "たった今";
+  if(m<60) return m+"分前";
+  const hh=Math.floor(m/60); if(hh<48) return hh+"時間前";
+  return Math.floor(hh/24)+"日前";
+}
+function findKey(o,k,depth){
+  if(!o||depth>5) return null;
+  if(typeof o==="string"){ try{ return findKey(JSON.parse(o),k,depth+1); }catch(e){ return null; } }
+  if(typeof o!=="object") return null;
+  if(o[k]) return o[k];
+  for(const x of Object.values(o)){ const r=findKey(x,k,depth+1); if(r) return r; }
+  return null;
+}
+function renderStamp(){
+  const parts=[];
+  if(sheetModified) parts.push("🕒 新着取得(シート最終更新): "+fmt(sheetModified)+"("+ago(sheetModified)+")");
+  else {
+    const ds=rows.map(r=>r["受信日"]).filter(Boolean).sort();
+    if(ds.length) parts.push("🕒 最新の受信日: "+ds[ds.length-1]);
+  }
+  if(loadedAt) parts.push("画面の読込: "+fmt(loadedAt));
+  $("stamp").textContent=parts.join(" ／ ");
+}
+async function loadStamp(){
+  try{
+    const input={fileId:sheetId, excludeContentSnippets:true};
+    let res;
+    if(typeof mcp.server==="function"){ const sv=await mcp.server("Google Drive"); res=await sv.get_file_metadata(input); }
+    else res=await mcp.callTool("Google Drive","get_file_metadata",input);
+    const t=findKey(res&&res.payload!==undefined?res.payload:res,"modifiedTime",0);
+    if(t){ const d=new Date(t); if(!isNaN(d)) sheetModified=d; }
+  }catch(e){}
+  renderStamp();
+}
+
 // ---------- sheet loading ----------
 function parsePayload(r){
   let p = r && (r.payload!==undefined ? r.payload : r);
@@ -205,6 +249,7 @@ async function load(){
     setMsg(rows.length?"":"このタブに物件がありません。");
     buildAreas();
     render();
+    loadedAt=new Date(); renderStamp(); loadStamp();
   }catch(e){
     setMsg("読み込みに失敗しました: "+(e.message||e.code||e), true);
   }
