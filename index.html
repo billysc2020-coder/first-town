@@ -32,6 +32,10 @@ main{padding:14px;max-width:1400px;margin:0 auto}
 .card.s-内見予定{border-left-color:var(--accent)}
 .card.s-見送り{opacity:.6}
 .top{display:flex;justify-content:space-between;gap:8px;color:var(--sub);font-size:12px}
+.seen{font-weight:600}
+.seen.no{color:#2a6fdb}
+.seen.yes{color:var(--sub)}
+button.mini{padding:2px 8px;font-size:12px;margin-left:auto}
 .addr{font-weight:600;font-size:15px;word-break:break-all}
 .price{font-size:20px;font-weight:700}
 .price span{font-size:12px;font-weight:400;color:var(--sub)}
@@ -54,6 +58,11 @@ main{padding:14px;max-width:1400px;margin:0 auto}
   <div class="row">
     <input type="search" id="q" placeholder="住所・駅・サイトで検索">
     <select id="st"></select>
+    <select id="vw">
+      <option value="">閲覧: すべて</option>
+      <option value="no">未閲覧のみ</option>
+      <option value="yes">閲覧済のみ</option>
+    </select>
     <select id="sort">
       <option value="date">新しい順</option>
       <option value="price">価格が安い順</option>
@@ -174,6 +183,9 @@ function filtered(){
     const s=(marks[r._id]||{}).status||"未確認";
     if(st && s!==st) return false;
     if(!st && hide && s==="見送り") return false;
+    const vwv=$("vw").value, seen=!!(marks[r._id]||{}).viewed;
+    if(vwv==="no" && seen) return false;
+    if(vwv==="yes" && !seen) return false;
     if(q && !(r["所在地"]+" "+r["最寄駅"]+" "+r["サイト名"]+" "+((marks[r._id]||{}).memo||"")).toLowerCase().includes(q)) return false;
     if(pmax!=null && (num(r["価格(万円)"])==null || num(r["価格(万円)"])>pmax)) return false;
     if(ymin!=null && (num(r["表面利回り(%)"])==null || num(r["表面利回り(%)"])<ymin)) return false;
@@ -205,8 +217,12 @@ function card(r){
   if(r["建物(㎡)"]) facts.push("建物 "+r["建物(㎡)"]+"㎡");
   if(r["種別"]) facts.push(r["種別"]);
   const links=[];
-  const main=httpsOnly(r._url); if(main) links.push(h("a",{href:main,target:"_blank",rel:"noopener"},"詳細を開く"));
-  (r["他のURL"]||"").split(/\s+/).map(httpsOnly).filter(Boolean).forEach((u,i)=>links.push(h("a",{href:u,target:"_blank",rel:"noopener"},"他サイト"+(i+1))));
+  const seen=!!m.viewed;
+  const markSeen=()=>{ if(!(marks[r._id]||{}).viewed) save(r._id,{viewed:true,viewedAt:new Date().toISOString()}); setTimeout(render,0); };
+  const main=httpsOnly(r._url); if(main) links.push(h("a",{href:main,target:"_blank",rel:"noopener",onclick:markSeen},"詳細を開く"));
+  (r["他のURL"]||"").split(/\s+/).map(httpsOnly).filter(Boolean).forEach((u,i)=>links.push(h("a",{href:u,target:"_blank",rel:"noopener",onclick:markSeen},"他サイト"+(i+1))));
+  const toggle=h("button",{class:"mini",onclick:()=>{save(r._id,seen?{viewed:false}:{viewed:true,viewedAt:new Date().toISOString()}); render();}},seen?"未閲覧に戻す":"閲覧済にする");
+  links.push(toggle);
   const sel=h("select",{onchange:e=>{save(r._id,{status:e.target.value}); render();}},
     ...STATUSES.map(x=>{const o=h("option",{value:x},x); if(x===s) o.selected=true; return o;}));
   const ta=h("textarea",{placeholder:"メモ(問合せ内容、気づきなど)"}); ta.value=m.memo||"";
@@ -214,7 +230,7 @@ function card(r){
   ta.addEventListener("change",()=>{save(r._id,{memo:ta.value}); saved.textContent="保存しました";});
   const reason=r["要確認・理由"], old=r["旧耐震"], eva=r["利回り評価"];
   return h("div",{class:"card s-"+s},
-    h("div",{class:"top"},h("span",null,(r["日付"]||"")+" ・ "+(r["サイト名"]||"")),h("span",null,r["判定"]||"")),
+    h("div",{class:"top"},h("span",null,(r["日付"]||"")+" ・ "+(r["サイト名"]||"")),h("span",{class:"seen "+(seen?"yes":"no")},seen?"✓ 閲覧済":"● 未閲覧")),
     h("div",{class:"addr"},r["所在地"]||"(所在地不明)"),
     h("div",{class:"price"},price!=null?price.toLocaleString():"-",h("span",null," 万円")),
     h("div",{class:"facts"},...facts.map(f=>h("span",null,f))),
@@ -238,7 +254,7 @@ function buildUi(){
     st.append(h("option",{value:""},"すべての状況"),...STATUSES.map(s=>h("option",{value:s},s)));
   }
 }
-["q","st","sort","pmax","ymin","hide"].forEach(id=>$(id).addEventListener("input",render));
+["q","st","vw","sort","pmax","ymin","hide"].forEach(id=>$(id).addEventListener("input",render));
 $("reload").addEventListener("click",load);
 $("cfg").addEventListener("click",()=>{
   const box=$("cfgbox"); if(box){box.remove();return;}
