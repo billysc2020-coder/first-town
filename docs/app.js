@@ -666,6 +666,8 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
     catch (e) { toast('保存をキャンセルしました'); }
   };
 
+  // Claude の公開ページ内では学習データを配信できないため OCR は隠す（Pages 版で利用可）
+  if (window.claude) $('ocr').closest('.ck').style.display = 'none';
   renderHome();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
