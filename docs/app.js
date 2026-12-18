@@ -219,30 +219,88 @@ function detectQuad(srcCanvas) {
   return { quad, found: true };
 }
 
-/* ---------- PDF 生成（JPEG を埋め込む最小実装） ---------- */
+/* ---------- OCR（Tesseract.js を同梱・端末内で実行） ---------- */
+
+const abs = p => new URL(p, document.baseURI).href;
+let ocrWorker = null, ocrProgress = () => {};
+
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = res; s.onerror = () => rej(new Error('load ' + src));
+    document.head.appendChild(s);
+  });
+}
+
+async function getOcrWorker() {
+  if (ocrWorker) return ocrWorker;
+  if (!window.Tesseract) await loadScript(abs('vendor/tesseract.min.js'));
+  ocrWorker = await Tesseract.createWorker('jpn+eng', 1, {
+    workerPath: abs('vendor/worker.min.js'),
+    corePath: abs('vendor'),
+    langPath: abs('vendor/lang'),
+    workerBlobURL: false,
+    logger: m => { if (m.status === 'recognizing text') ocrProgress(m.progress); },
+  });
+  return ocrWorker;
+}
+
+async function stopOcr() {
+  if (ocrWorker) { try { await ocrWorker.terminate(); } catch (e) {} ocrWorker = null; }
+}
+
+// 日本語は文字の間の余計な空白を除く
+const CJK = '\\u3000-\\u9fff\\uff00-\\uffef';
+const tidy = t => t.replace(new RegExp(`([${CJK}]) +(?=[${CJK}])`, 'g'), '$1').trim();
+
+// canvas を認識して [{text, x0,y0,x1,y1}] （画像のピクセル座標）を返す
+async function recognizeLines(canvas) {
+  const w = await getOcrWorker();
+  const { data } = await w.recognize(canvas, {}, { blocks: true });
+  let lines = data.lines;
+  if (!lines && data.blocks) {
+    lines = [];
+    for (const b of data.blocks) for (const p of b.paragraphs || []) for (const l of p.lines || []) lines.push(l);
+  }
+  return (lines || [])
+    .map(l => ({ text: tidy(l.text || ''), x0: l.bbox.x0, y0: l.bbox.y0, x1: l.bbox.x1, y1: l.bbox.y1 }))
+    .filter(l => l.text && l.x1 > l.x0 && l.y1 > l.y0);
+}
+
+/* ---------- PDF 生成（JPEG + 透明テキスト層） ---------- */
 
 async function canvasToJpeg(canvas, q = 0.88) {
   const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', q));
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-async function buildPdf(canvases, paper) {
+const hex16 = s => { let o = ''; for (let i = 0; i < s.length; i++) o += s.charCodeAt(i).toString(16).padStart(4, '0'); return o; };
+
+// pages: [{ canvas, lines? }]
+async function buildPdf(pages, paper) {
   const enc = new TextEncoder();
   const chunks = [], offsets = [];
   let pos = 0;
   const push = d => { const b = typeof d === 'string' ? enc.encode(d) : d; chunks.push(b); pos += b.length; };
   const begin = id => { offsets[id] = pos; push(`${id} 0 obj\n`); };
-  const n = canvases.length;
+  const n = pages.length;
   const f = v => v.toFixed(2);
+  const FIRST = 7; // 1:Catalog 2:Pages 3:Type0 4:CIDFont 5:Descriptor 6:ToUnicode, 以降ページ
 
   push('%PDF-1.4\n');
   begin(1); push('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
   begin(2);
-  push(`<< /Type /Pages /Count ${n} /Kids [${canvases.map((_, i) => `${5 + 3 * i} 0 R`).join(' ')}] >>\nendobj\n`);
+  push(`<< /Type /Pages /Count ${n} /Kids [${pages.map((_, i) => `${FIRST + 2 + 3 * i} 0 R`).join(' ')}] >>\nendobj\n`);
+  // 非埋め込みの透明テキスト用フォント（描画されないので代替フォントで十分、検索・コピー用）
+  begin(3); push('<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiKakuGo-W5 /Encoding /Identity-H /DescendantFonts [4 0 R] /ToUnicode 6 0 R >>\nendobj\n');
+  begin(4); push('<< /Type /Font /Subtype /CIDFontType2 /BaseFont /HeiseiKakuGo-W5 /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 5 0 R /DW 1000 /CIDToGIDMap /Identity >>\nendobj\n');
+  begin(5); push('<< /Type /FontDescriptor /FontName /HeiseiKakuGo-W5 /Flags 4 /FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>\nendobj\n');
+  const cmap = '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Adobe-Identity-UCS def /CMapType 2 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0000> <FFFF> <0000> endbfrange endcmap CMapName currentdict /CMap defineresource pop end end';
+  begin(6); push(`<< /Length ${cmap.length} >>\nstream\n${cmap}\nendstream\nendobj\n`);
 
   for (let i = 0; i < n; i++) {
-    const cv = canvases[i], jpg = await canvasToJpeg(cv);
-    const imgId = 3 + 3 * i, ctId = 4 + 3 * i, pgId = 5 + 3 * i;
+    const cv = pages[i].canvas, jpg = await canvasToJpeg(cv);
+    const imgId = FIRST + 3 * i, ctId = FIRST + 1 + 3 * i, pgId = FIRST + 2 + 3 * i;
     let pw, ph, x = 0, y = 0, dw, dh;
     if (paper === 'a4') {
       pw = 595.28; ph = 841.89;
@@ -254,36 +312,78 @@ async function buildPdf(canvases, paper) {
     begin(imgId);
     push(`<< /Type /XObject /Subtype /Image /Width ${cv.width} /Height ${cv.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`);
     push(jpg); push('\nendstream\nendobj\n');
-    const content = `q ${f(dw)} 0 0 ${f(dh)} ${f(x)} ${f(y)} cm /Im0 Do Q`;
-    begin(ctId); push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream\nendobj\n`);
+
+    let content = `q ${f(dw)} 0 0 ${f(dh)} ${f(x)} ${f(y)} cm /Im0 Do Q`;
+    const k = dw / cv.width;
+    for (const l of pages[i].lines || []) {
+      const fs = Math.max(2, (l.y1 - l.y0) * k * 0.85);
+      const nat = l.text.length * fs;                 // DW=1000 → 1文字=1em
+      const tz = Math.max(1, Math.min(1000, 100 * (l.x1 - l.x0) * k / nat));
+      const tx = x + l.x0 * k, ty = y + dh - l.y1 * k + (l.y1 - l.y0) * k * 0.2;
+      content += `\nBT 3 Tr /F1 ${f(fs)} Tf ${f(tz)} Tz 1 0 0 1 ${f(tx)} ${f(ty)} Tm <${hex16(l.text)}> Tj ET`;
+    }
+    const clen = enc.encode(content).length;
+    begin(ctId); push(`<< /Length ${clen} >>\nstream\n${content}\nendstream\nendobj\n`);
     begin(pgId);
-    push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${f(pw)} ${f(ph)}] /Resources << /XObject << /Im0 ${imgId} 0 R >> >> /Contents ${ctId} 0 R >>\nendobj\n`);
+    push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${f(pw)} ${f(ph)}] /Resources << /XObject << /Im0 ${imgId} 0 R >> /Font << /F1 3 0 R >> >> /Contents ${ctId} 0 R >>\nendobj\n`);
   }
 
-  const xref = pos, total = 3 + 3 * n;
+  const xref = pos, total = FIRST + 3 * n;
   push(`xref\n0 ${total}\n0000000000 65535 f \n`);
   for (let id = 1; id < total; id++) push(String(offsets[id]).padStart(10, '0') + ' 00000 n \n');
   push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
   return new Blob(chunks, { type: 'application/pdf' });
 }
 
+/* ---------- ファイル保存（共有シート / 公開ページのダウンロード機能 / 通常ダウンロード） ---------- */
+
+async function saveFiles(files /* [{blob,name}] */) {
+  // Claude の公開ページ内ではダウンロード機能を使う
+  if (window.claude && window.claude.use) {
+    const dl = await window.claude.use('downloads').catch(() => null);
+    if (dl) { for (const f of files) await dl.save({ filename: f.name, data: f.blob }); return 'saved'; }
+  }
+  const fl = files.map(f => new File([f.blob], f.name, { type: f.blob.type }));
+  if (navigator.canShare && navigator.canShare({ files: fl })) {
+    try { await navigator.share({ files: fl }); return 'shared'; }
+    catch (e) { if (e.name === 'AbortError') return 'cancel'; /* 共有できなければダウンロードへ */ }
+  }
+  for (const f of files) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(f.blob); a.download = f.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    await new Promise(r => setTimeout(r, 300));
+  }
+  return 'downloaded';
+}
+
 /* ---------- アプリ本体（UI） ---------- */
 
 if (typeof document !== 'undefined' && document.getElementById('home')) {
   const $ = id => document.getElementById(id);
-  const pages = [];                // { src, quad, filter, out, thumb }
-  let cur = null, editIndex = -1;  // 編集中の状態
-  let view = { s: 1, ox: 0, oy: 0 };
-  let drag = -1, previewing = false;
+  const pages = [];                // { src, quad, filter, out, thumb, ocr }
+  let cur = null, editIndex = -1;
+  let view = { s: 1, ox: 0, oy: 0, fit: 1, dpr: 1 };
+  let drag = -1, grab = [0, 0], previewing = false;
+  const ptrs = new Map();          // 押されているポインタ
+  let pinch = null, panLast = null;
 
-  const busy = async (fn) => {
+  let toastTimer;
+  function toast(msg) {
+    const t = $('toast'); t.textContent = msg; t.classList.add('on');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 3200);
+  }
+  const setBusy = m => { $('busyMsg').textContent = m || '処理中…'; };
+  const busy = async (fn, msg) => {
+    setBusy(msg);
     $('busy').classList.add('on');
     await new Promise(r => setTimeout(r, 30));
     try { return await fn(); } finally { $('busy').classList.remove('on'); }
   };
   const show = id => {
     document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === id));
-    if (id === 'editor') requestAnimationFrame(layout);
+    if (id === 'editor') requestAnimationFrame(() => { layout(true); });
   };
 
   /* --- ホーム --- */
@@ -292,6 +392,7 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
     grid.innerHTML = '';
     $('count').textContent = pages.length ? `${pages.length}ページ` : '';
     $('makePdf').disabled = !pages.length;
+    $('saveJpg').disabled = !pages.length;
     if (!pages.length) {
       grid.innerHTML = '<div class="empty"><b>書類を撮影して、きれいなPDFに</b><br>下の「撮影」か「写真を選ぶ」から始めましょう<br>斜めに撮ってもOK。四隅を自動で補正します</div>';
       return;
@@ -299,12 +400,13 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
     pages.forEach((p, i) => {
       const el = document.createElement('div');
       el.className = 'card';
-      el.innerHTML = `<img alt=""><div class="row"><span>${i + 1}</span><span><button data-a="l">◀</button> <button data-a="r">▶</button> <button class="danger" data-a="d">🗑</button></span></div>`;
+      el.innerHTML = `<img alt=""><div class="row"><span>${i + 1}</span><span><button data-a="l">◀</button> <button data-a="r">▶</button> <button data-a="j">JPG</button> <button class="danger" data-a="d">🗑</button></span></div>`;
       el.querySelector('img').src = p.thumb;
       el.querySelector('img').onclick = () => openEditor(p, i);
       el.querySelector('[data-a=l]').onclick = () => { if (i > 0) { [pages[i - 1], pages[i]] = [pages[i], pages[i - 1]]; renderHome(); } };
       el.querySelector('[data-a=r]').onclick = () => { if (i < pages.length - 1) { [pages[i + 1], pages[i]] = [pages[i], pages[i + 1]]; renderHome(); } };
-      el.querySelector('[data-a=d]').onclick = () => { if (confirm('このページを削除しますか？')) { pages.splice(i, 1); renderHome(); } };
+      el.querySelector('[data-a=j]').onclick = () => exportJpeg([p], i);
+      el.querySelector('[data-a=d]').onclick = () => { pages.splice(i, 1); renderHome(); toast('削除しました'); };
       grid.appendChild(el);
     });
   }
@@ -324,48 +426,60 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
   async function onFiles(files) {
     for (const file of files) {
       let src;
-      try { src = await busy(() => loadFile(file)); } catch (e) { alert('画像を読み込めませんでした'); continue; }
-      const { quad, found } = await busy(() => detectQuad(src));
-      const page = { src, quad, filter: 'enhance', out: null, thumb: null, isNew: true, found };
+      try { src = await busy(() => loadFile(file), '読み込み中…'); } catch (e) { toast('画像を読み込めませんでした'); continue; }
+      const { quad, found } = await busy(() => detectQuad(src), '書類を検出中…');
+      const page = { src, quad, filter: 'enhance', out: null, thumb: null, ocr: null, found };
       await new Promise(res => openEditor(page, -1, res));
     }
   }
   $('cam').onchange = e => { onFiles([...e.target.files]); e.target.value = ''; };
   $('pick').onchange = e => { onFiles([...e.target.files]); e.target.value = ''; };
 
-  /* --- エディタ --- */
+  /* --- エディタ（ズーム・パン・ルーペ） --- */
   let editDone = null;
   function openEditor(page, index, done) {
     cur = { src: page.src, quad: page.quad.map(p => p.slice()), filter: page.filter, page };
     editIndex = index; editDone = done || null;
-    previewing = false;
+    previewing = false; drag = -1; ptrs.clear(); pinch = null; panLast = null;
     $('preview').style.display = 'none'; $('edit').style.display = 'block';
+    $('zoombar').style.display = 'flex';
     $('edPrev').textContent = '確認';
-    $('edHint').textContent = page.found === false ? '自動検出できず：角をドラッグ' : '角をドラッグして調整';
+    $('edHint').textContent = page.found === false ? '自動検出できず：角をドラッグ' : '角をドラッグ／ピンチで拡大';
     document.querySelectorAll('#filters .chip').forEach(b => b.classList.toggle('on', b.dataset.f === cur.filter));
     show('editor');
   }
 
   const cv = $('edit'), ctx = cv.getContext('2d');
-  function layout() {
+  function layout(reset) {
     if (!cur) return;
     const r = $('stage').getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     cv.width = r.width * dpr; cv.height = r.height * dpr;
     const pad = 28;
-    const s = Math.min((r.width - pad * 2) / cur.src.width, (r.height - pad * 2) / cur.src.height);
-    view = { s, ox: (r.width - cur.src.width * s) / 2, oy: (r.height - cur.src.height * s) / 2, dpr };
+    const fit = Math.min((r.width - pad * 2) / cur.src.width, (r.height - pad * 2) / cur.src.height);
+    if (reset || !view.fit) view = { s: fit, ox: (r.width - cur.src.width * fit) / 2, oy: (r.height - cur.src.height * fit) / 2, fit, dpr };
+    else view.dpr = dpr;
+    view.w = r.width; view.h = r.height;
     draw();
   }
   const toScreen = p => [view.ox + p[0] * view.s, view.oy + p[1] * view.s];
+  const toSrc = (x, y) => [(x - view.ox) / view.s, (y - view.oy) / view.s];
+
+  // 指定した画面座標を固定したまま倍率を変える
+  function zoomAt(cx_, cy_, factor) {
+    const ns = Math.min(view.fit * 12, Math.max(view.fit * 0.6, view.s * factor));
+    const k = ns / view.s;
+    view.ox = cx_ - (cx_ - view.ox) * k; view.oy = cy_ - (cy_ - view.oy) * k; view.s = ns;
+  }
+
   function draw() {
     if (!cur) return;
     const { dpr } = view;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(cur.src, view.ox, view.oy, cur.src.width * view.s, cur.src.height * view.s);
     const pts = cur.quad.map(toScreen);
     ctx.beginPath();
-    // 外側を暗くする
     ctx.rect(0, 0, cv.width / dpr, cv.height / dpr);
     ctx.moveTo(pts[0][0], pts[0][1]);
     for (let i = 3; i >= 0; i--) ctx.lineTo(pts[i][0], pts[i][1]);
@@ -374,36 +488,85 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
     ctx.beginPath();
     pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
     ctx.closePath();
-    ctx.strokeStyle = '#5aa9ff'; ctx.lineWidth = 2.5; ctx.stroke();
-    pts.forEach(p => {
-      ctx.beginPath(); ctx.arc(p[0], p[1], 13, 0, Math.PI * 2);
+    ctx.strokeStyle = '#5aa9ff'; ctx.lineWidth = 2; ctx.stroke();
+    pts.forEach((p, i) => {
+      ctx.beginPath(); ctx.arc(p[0], p[1], i === drag ? 5 : 12, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(90,169,255,.35)'; ctx.fill();
-      ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; ctx.stroke();
     });
+    if (drag >= 0) drawLoupe(pts[drag]);
   }
+
+  // ドラッグ中の角を指で隠さないよう、拡大ルーペを別の場所に出す
+  function drawLoupe(p) {
+    const R = 62, mag = 3, W = view.w, H = view.h;
+    const cx_ = p[0] < W / 2 ? W - R - 10 : R + 10;
+    const cy_ = p[1] < 170 ? H - R - 10 : R + 10;
+    ctx.save();
+    ctx.beginPath(); ctx.arc(cx_, cy_, R, 0, Math.PI * 2); ctx.clip();
+    ctx.fillStyle = '#000'; ctx.fillRect(cx_ - R, cy_ - R, R * 2, R * 2);
+    const sc = view.s * mag, q = cur.quad[drag];
+    ctx.drawImage(cur.src, cx_ - q[0] * sc, cy_ - q[1] * sc, cur.src.width * sc, cur.src.height * sc);
+    ctx.restore();
+    ctx.beginPath(); ctx.arc(cx_, cy_, R, 0, Math.PI * 2);
+    ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#ff4d4d';
+    ctx.beginPath(); ctx.moveTo(cx_ - 14, cy_); ctx.lineTo(cx_ + 14, cy_); ctx.moveTo(cx_, cy_ - 14); ctx.lineTo(cx_, cy_ + 14); ctx.stroke();
+  }
+
   function pointer(e) { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+  const pinchState = () => {
+    const [a, b] = [...ptrs.values()];
+    return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
+  };
+
   cv.addEventListener('pointerdown', e => {
-    const [x, y] = pointer(e);
-    let best = -1, bd = 48;
-    cur.quad.map(toScreen).forEach((p, i) => { const d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; best = i; } });
+    cv.setPointerCapture(e.pointerId);
+    const pt = pointer(e);
+    ptrs.set(e.pointerId, pt);
+    if (ptrs.size === 2) { drag = -1; panLast = null; pinch = pinchState(); draw(); return; }
+    let best = -1, bd = 46;
+    cur.quad.map(toScreen).forEach((p, i) => { const d = Math.hypot(p[0] - pt[0], p[1] - pt[1]); if (d < bd) { bd = d; best = i; } });
     drag = best;
-    if (drag >= 0) cv.setPointerCapture(e.pointerId);
-  });
-  cv.addEventListener('pointermove', e => {
-    if (drag < 0) return;
-    const [x, y] = pointer(e);
-    cur.quad[drag] = [
-      Math.min(cur.src.width, Math.max(0, (x - view.ox) / view.s)),
-      Math.min(cur.src.height, Math.max(0, (y - view.oy) / view.s)),
-    ];
+    if (drag >= 0) { const sp = toScreen(cur.quad[drag]); grab = [sp[0] - pt[0], sp[1] - pt[1]]; panLast = null; }
+    else panLast = pt;
     draw();
   });
-  const endDrag = () => { drag = -1; };
-  cv.addEventListener('pointerup', endDrag);
-  cv.addEventListener('pointercancel', endDrag);
-  window.addEventListener('resize', layout);
+  cv.addEventListener('pointermove', e => {
+    if (!ptrs.has(e.pointerId)) return;
+    const pt = pointer(e);
+    ptrs.set(e.pointerId, pt);
+    if (ptrs.size >= 2 && pinch) {
+      const n = pinchState();
+      zoomAt(pinch.c[0], pinch.c[1], n.d / pinch.d);
+      view.ox += n.c[0] - pinch.c[0]; view.oy += n.c[1] - pinch.c[1];
+      pinch = n; draw(); return;
+    }
+    if (drag >= 0) {
+      const q = toSrc(pt[0] + grab[0], pt[1] + grab[1]);
+      cur.quad[drag] = [Math.min(cur.src.width, Math.max(0, q[0])), Math.min(cur.src.height, Math.max(0, q[1]))];
+    } else if (panLast) {
+      view.ox += pt[0] - panLast[0]; view.oy += pt[1] - panLast[1]; panLast = pt;
+    }
+    draw();
+  });
+  const endPtr = e => {
+    ptrs.delete(e.pointerId);
+    if (ptrs.size < 2) pinch = null;
+    if (ptrs.size === 0) { drag = -1; panLast = null; draw(); }
+  };
+  cv.addEventListener('pointerup', endPtr);
+  cv.addEventListener('pointercancel', endPtr);
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    const [x, y] = pointer(e);
+    zoomAt(x, y, Math.exp(-e.deltaY * 0.0015)); draw();
+  }, { passive: false });
+  $('zIn').onclick = () => { zoomAt(view.w / 2, view.h / 2, 1.6); draw(); };
+  $('zOut').onclick = () => { zoomAt(view.w / 2, view.h / 2, 1 / 1.6); draw(); };
+  $('zFit').onclick = () => layout(true);
+  window.addEventListener('resize', () => layout(false));
 
-  // 凸四角形かどうか（ねじれ防止）
   function isConvex(q) {
     let sign = 0;
     for (let i = 0; i < 4; i++) {
@@ -415,10 +578,7 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
     return true;
   }
 
-  function render() {
-    const warped = warpQuad(cur.src, cur.quad);
-    return applyFilter(warped, cur.filter);
-  }
+  const render = () => applyFilter(warpQuad(cur.src, cur.quad), cur.filter);
 
   document.querySelectorAll('#filters .chip').forEach(b => b.onclick = async () => {
     cur.filter = b.dataset.f;
@@ -427,54 +587,83 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
   });
 
   async function showPreview() {
-    if (!isConvex(cur.quad)) { alert('四隅の順番がねじれています。位置を調整してください'); return false; }
-    await busy(() => { $('preview').src = render().toDataURL('image/jpeg', 0.8); });
-    $('edit').style.display = 'none'; $('preview').style.display = 'block';
+    if (!isConvex(cur.quad)) { toast('四隅の順番がねじれています。位置を調整してください'); return false; }
+    await busy(() => { $('preview').src = render().toDataURL('image/jpeg', 0.8); }, '補正中…');
+    $('edit').style.display = 'none'; $('zoombar').style.display = 'none'; $('preview').style.display = 'block';
     previewing = true; $('edPrev').textContent = '直す';
     return true;
   }
   $('edPrev').onclick = async () => {
     if (previewing) {
       previewing = false;
-      $('preview').style.display = 'none'; $('edit').style.display = 'block';
-      $('edPrev').textContent = '確認'; layout();
+      $('preview').style.display = 'none'; $('edit').style.display = 'block'; $('zoombar').style.display = 'flex';
+      $('edPrev').textContent = '確認'; layout(false);
     } else await showPreview();
   };
   $('edAuto').onclick = async () => {
-    if (previewing) $('edPrev').onclick();
-    const r = await busy(() => detectQuad(cur.src));
+    if (previewing) await $('edPrev').onclick();
+    const r = await busy(() => detectQuad(cur.src), '書類を検出中…');
     cur.quad = r.quad; draw();
     $('edHint').textContent = r.found ? '自動検出しました' : '検出できませんでした';
   };
   function closeEditor() { show('home'); renderHome(); if (editDone) { const d = editDone; editDone = null; d(); } }
   $('edCancel').onclick = closeEditor;
   $('edDone').onclick = async () => {
-    if (!isConvex(cur.quad)) { alert('四隅の順番がねじれています。位置を調整してください'); return; }
+    if (!isConvex(cur.quad)) { toast('四隅の順番がねじれています。位置を調整してください'); return; }
     await busy(() => {
       const out = render();
       const t = document.createElement('canvas'), s = 360 / Math.max(out.width, out.height);
       t.width = Math.max(1, Math.round(out.width * s)); t.height = Math.max(1, Math.round(out.height * s));
       t.getContext('2d').drawImage(out, 0, 0, t.width, t.height);
       const p = cur.page;
-      Object.assign(p, { quad: cur.quad, filter: cur.filter, out, thumb: t.toDataURL('image/jpeg', 0.7), found: true });
+      Object.assign(p, { quad: cur.quad, filter: cur.filter, out, ocr: null, thumb: t.toDataURL('image/jpeg', 0.7), found: true });
       if (editIndex >= 0) pages[editIndex] = p; else pages.push(p);
-    });
+    }, '補正中…');
     closeEditor();
   };
 
-  /* --- PDF 出力 --- */
+  /* --- JPEG 保存 --- */
+  const stamp = () => new Date().toISOString().slice(0, 10);
+  async function exportJpeg(list, startIndex) {
+    const files = [];
+    await busy(async () => {
+      for (let i = 0; i < list.length; i++) {
+        const blob = await new Promise(r => list[i].out.toBlob(r, 'image/jpeg', 0.92));
+        const no = String((startIndex ?? i) + 1).padStart(2, '0');
+        files.push({ blob, name: list.length === 1 ? `scan-${stamp()}-${no}.jpg` : `scan-${stamp()}-${String(i + 1).padStart(2, '0')}.jpg` });
+      }
+    }, 'JPEGを作成中…');
+    try { const r = await saveFiles(files); if (r !== 'cancel') toast(`JPEGを${files.length}枚保存しました`); }
+    catch (e) { toast('保存できませんでした'); }
+  }
+  $('saveJpg').onclick = () => exportJpeg(pages);
+
+  /* --- PDF 出力（OCR は任意） --- */
   $('makePdf').onclick = async () => {
-    const blob = await busy(() => buildPdf(pages.map(p => p.out), $('paper').value));
-    const name = `scan-${new Date().toISOString().slice(0, 10)}.pdf`;
-    const file = new File([blob], name, { type: 'application/pdf' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: name }); return; }
-      catch (e) { if (e.name === 'AbortError') return; }
+    const useOcr = $('ocr').checked;
+    let blob;
+    try {
+      blob = await busy(async () => {
+        if (useOcr) {
+          try {
+            for (let i = 0; i < pages.length; i++) {
+              if (pages[i].ocr) continue;
+              ocrProgress = p => setBusy(`文字を認識中… ${i + 1}/${pages.length}ページ ${Math.round(p * 100)}%`);
+              setBusy(`文字認識の準備中… ${i + 1}/${pages.length}ページ`);
+              pages[i].ocr = await recognizeLines(pages[i].out);
+            }
+          } finally { await stopOcr(); }
+        }
+        setBusy('PDFを作成中…');
+        return buildPdf(pages.map(p => ({ canvas: p.out, lines: useOcr ? p.ocr : null })), $('paper').value);
+      }, '準備中…');
+    } catch (e) {
+      console.error(e);
+      toast('文字認識に失敗しました。OCRをオフにして再試行してください');
+      return;
     }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    try { const r = await saveFiles([{ blob, name: `scan-${stamp()}.pdf` }]); if (r !== 'cancel') toast('PDFを保存しました'); }
+    catch (e) { toast('保存をキャンセルしました'); }
   };
 
   renderHome();
