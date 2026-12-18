@@ -143,28 +143,42 @@ function applyFilter(canvas, mode) {
   return canvas;
 }
 
-/* ---------- 書類の四隅の自動検出 ---------- */
+/* ---------- 書類の四隅の自動検出 ----------
+   複数の手がかり（明暗・背景色との差・エッジ）から候補領域を作り、
+   凸包 → 外接四角形 → 辺ごとの直線当てはめ で四隅を求め、
+   「四角形らしさ・面積・辺にエッジがあるか」で採点して最良の候補を選ぶ。 */
 
 function defaultQuad(w, h) {
   const mx = w * 0.08, my = h * 0.08;
   return [[mx, my], [w - mx, my], [w - mx, h - my], [mx, h - my]];
 }
 
-function detectQuad(srcCanvas) {
-  const w = srcCanvas.width, h = srcCanvas.height;
-  const S = 260, sc = Math.min(1, S / Math.max(w, h));
-  const sw = Math.max(8, Math.round(w * sc)), sh = Math.max(8, Math.round(h * sc));
-  const c = document.createElement('canvas');
-  c.width = sw; c.height = sh;
-  const cx = c.getContext('2d');
-  cx.imageSmoothingQuality = 'high';
-  cx.drawImage(srcCanvas, 0, 0, sw, sh);
-  const g = luminance(cx.getImageData(0, 0, sw, sh).data, sw * sh);
+function boxBlur(src, w, h, r) {
+  const tmp = new Float32Array(w * h), out = new Float32Array(w * h), k = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    let s = 0;
+    for (let x = -r; x <= r; x++) s += src[y * w + Math.min(w - 1, Math.max(0, x))];
+    for (let x = 0; x < w; x++) {
+      tmp[y * w + x] = s / k;
+      s += src[y * w + Math.min(w - 1, x + r + 1)] - src[y * w + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let y = -r; y <= r; y++) s += tmp[Math.min(h - 1, Math.max(0, y)) * w + x];
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = s / k;
+      s += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
+    }
+  }
+  return out;
+}
 
-  // 大津の二値化
+// 大津の二値化しきい値（値は 0..255 に量子化済みの配列）
+function otsuThreshold(q) {
   const hist = new Float64Array(256);
-  for (const v of g) hist[v]++;
-  let total = g.length, sumAll = 0;
+  for (let i = 0; i < q.length; i++) hist[q[i]]++;
+  let total = q.length, sumAll = 0;
   for (let i = 0; i < 256; i++) sumAll += i * hist[i];
   let wB = 0, sumB = 0, best = -1, thr = 128;
   for (let t = 0; t < 256; t++) {
@@ -175,48 +189,343 @@ function detectQuad(srcCanvas) {
     const bv = wB * wF * (mB - mF) * (mB - mF);
     if (bv > best) { best = bv; thr = t; }
   }
+  return thr;
+}
 
-  let bestComp = null, bestScore = 0;
-  for (const bright of [true, false]) {
-    const mask = new Uint8Array(sw * sh);
-    for (let i = 0; i < mask.length; i++) mask[i] = (g[i] > thr) === bright ? 1 : 0;
-    const seen = new Uint8Array(sw * sh);
-    for (let s = 0; s < mask.length; s++) {
-      if (!mask[s] || seen[s]) continue;
-      // 連結成分（4近傍）を塗りつぶして外形の4極値を取る
-      const stack = [s]; seen[s] = 1;
-      let area = 0, tl = [0, 0, 1e9], br = [0, 0, -1e9], tr = [0, 0, -1e9], bl = [0, 0, 1e9];
-      let tT = false, tB = false, tL = false, tR = false;
-      while (stack.length) {
-        const p = stack.pop(), x = p % sw, y = (p / sw) | 0;
-        area++;
-        if (x === 0) tL = true; if (x === sw - 1) tR = true;
-        if (y === 0) tT = true; if (y === sh - 1) tB = true;
-        const a = x + y, b = x - y;
-        if (a < tl[2]) tl = [x, y, a];
-        if (a > br[2]) br = [x, y, a];
-        if (b > tr[2]) tr = [x, y, b];
-        if (b < bl[2]) bl = [x, y, b];
-        if (x > 0 && mask[p - 1] && !seen[p - 1]) { seen[p - 1] = 1; stack.push(p - 1); }
-        if (x < sw - 1 && mask[p + 1] && !seen[p + 1]) { seen[p + 1] = 1; stack.push(p + 1); }
-        if (y > 0 && mask[p - sw] && !seen[p - sw]) { seen[p - sw] = 1; stack.push(p - sw); }
-        if (y < sh - 1 && mask[p + sw] && !seen[p + sw]) { seen[p + sw] = 1; stack.push(p + sw); }
+function quantize(a, hi) {
+  const q = new Uint8Array(a.length), s = 255 / (hi || 1);
+  for (let i = 0; i < a.length; i++) q[i] = Math.min(255, Math.max(0, a[i] * s));
+  return q;
+}
+
+function percentile(a, p) {
+  const c = Float32Array.from(a).sort();
+  return c[Math.min(c.length - 1, Math.floor(c.length * p))];
+}
+
+// 3x3 の膨張(1)・収縮(0)
+function morph(mask, w, h, dilate) {
+  const t = new Uint8Array(mask.length), o = new Uint8Array(mask.length), v = dilate ? 1 : 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x; let r = mask[i];
+    if (mask[x > 0 ? i - 1 : i] === v || mask[x < w - 1 ? i + 1 : i] === v) r = v;
+    t[i] = r;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x; let r = t[i];
+    if (t[y > 0 ? i - w : i] === v || t[y < h - 1 ? i + w : i] === v) r = v;
+    o[i] = r;
+  }
+  return o;
+}
+
+// 画面の端につながっていない穴（文字など）を埋める
+function fillHoles(mask, w, h) {
+  const out = Uint8Array.from(mask), seen = new Uint8Array(mask.length), st = [];
+  const push = i => { if (!mask[i] && !seen[i]) { seen[i] = 1; st.push(i); } };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (st.length) {
+    const p = st.pop(), x = p % w, y = (p / w) | 0;
+    if (x > 0) push(p - 1); if (x < w - 1) push(p + 1);
+    if (y > 0) push(p - w); if (y < h - 1) push(p + w);
+  }
+  for (let i = 0; i < out.length; i++) if (!mask[i] && !seen[i]) out[i] = 1;
+  return out;
+}
+
+// 連結成分（面積の大きい順に最大 n 個）
+function components(mask, w, h, n) {
+  const seen = new Uint8Array(mask.length), comps = [];
+  for (let s = 0; s < mask.length; s++) {
+    if (!mask[s] || seen[s]) continue;
+    const st = [s], px = []; seen[s] = 1;
+    while (st.length) {
+      const p = st.pop(); px.push(p);
+      const x = p % w, y = (p / w) | 0;
+      if (x > 0 && mask[p - 1] && !seen[p - 1]) { seen[p - 1] = 1; st.push(p - 1); }
+      if (x < w - 1 && mask[p + 1] && !seen[p + 1]) { seen[p + 1] = 1; st.push(p + 1); }
+      if (y > 0 && mask[p - w] && !seen[p - w]) { seen[p - w] = 1; st.push(p - w); }
+      if (y < h - 1 && mask[p + w] && !seen[p + w]) { seen[p + w] = 1; st.push(p + w); }
+    }
+    if (px.length > w * h * 0.06) comps.push(px);
+  }
+  return comps.sort((a, b) => b.length - a.length).slice(0, n);
+}
+
+function convexHull(pts) {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  lo.pop(); up.pop();
+  return lo.concat(up);
+}
+
+const crossP = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+
+function lineIntersect(a, b, c, d) {
+  const r = [b[0] - a[0], b[1] - a[1]], s = [d[0] - c[0], d[1] - c[1]];
+  const den = r[0] * s[1] - r[1] * s[0];
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den;
+  return [a[0] + t * r[0], a[1] + t * r[1]];
+}
+
+// 凸多角形を、面積の増加が最小になる辺を消していき、外接する四角形にする
+function enclosingQuad(hull) {
+  let P = hull.slice();
+  if (P.length < 4) return null;
+  while (P.length > 4) {
+    const m = P.length; let bi = -1, bx = null, ba = Infinity;
+    for (let i = 0; i < m; i++) {
+      const a = P[(i - 1 + m) % m], b = P[i], c = P[(i + 1) % m], d = P[(i + 2) % m];
+      const X = lineIntersect(a, b, c, d);
+      if (!X) continue;
+      const cr = crossP(b, c, X);
+      if (cr >= 0) continue;               // 外側でない＝無効
+      const add = -cr / 2;
+      if (add < ba) { ba = add; bi = i; bx = X; }
+    }
+    if (bi < 0) return null;
+    const i = bi, j = (i + 1) % m, nP = [];
+    for (let k = 0; k < m; k++) { if (k === i) nP.push(bx); else if (k !== j) nP.push(P[k]); }
+    P = nP;
+  }
+  return P;
+}
+
+function orderQuad(q) {
+  const cx = q.reduce((s, p) => s + p[0], 0) / 4, cy = q.reduce((s, p) => s + p[1], 0) / 4;
+  const s = q.slice().sort((a, b) => Math.atan2(a[1] - cy, a[0] - cx) - Math.atan2(b[1] - cy, b[0] - cx));
+  let k = 0;
+  for (let i = 1; i < 4; i++) if (s[i][0] + s[i][1] < s[k][0] + s[k][1]) k = i;
+  return [s[k], s[(k + 1) % 4], s[(k + 2) % 4], s[(k + 3) % 4]];
+}
+
+function polyArea(q) {
+  let a = 0;
+  for (let i = 0; i < q.length; i++) { const p = q[i], n = q[(i + 1) % q.length]; a += p[0] * n[1] - n[0] * p[1]; }
+  return Math.abs(a) / 2;
+}
+
+function isConvexQuad(q) {
+  let sg = 0;
+  for (let i = 0; i < 4; i++) {
+    const z = crossP(q[i], q[(i + 1) % 4], q[(i + 2) % 4]);
+    if (Math.abs(z) < 1e-6) return false;
+    if (!sg) sg = Math.sign(z); else if (Math.sign(z) !== sg) return false;
+  }
+  return true;
+}
+
+// 点群への直線当てはめ：RANSAC で外れ値（指・影・文字の縁）を除いてから全最小二乗で仕上げる
+function fitLine(pts) {
+  const n = pts.length;
+  let seed = 7, bestIn = null;
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+  for (let it = 0; it < 60; it++) {
+    const a = pts[(rnd() * n) | 0], b = pts[(rnd() * n) | 0];
+    const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+    if (L < 6) continue;
+    const ins = pts.filter(p => Math.abs((p[0] - a[0]) * -dy + (p[1] - a[1]) * dx) / L < 1.6);
+    if (!bestIn || ins.length > bestIn.length) bestIn = ins;
+  }
+  let use = bestIn && bestIn.length >= Math.min(8, n) ? bestIn : pts, line = null;
+  for (let it = 0; it < 2; it++) {
+    const mx = use.reduce((s, p) => s + p[0], 0) / use.length, my = use.reduce((s, p) => s + p[1], 0) / use.length;
+    let sxx = 0, sxy = 0, syy = 0;
+    for (const p of use) { const dx = p[0] - mx, dy = p[1] - my; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; }
+    const th = 0.5 * Math.atan2(2 * sxy, sxx - syy), dx = Math.cos(th), dy = Math.sin(th);
+    line = [[mx, my], [mx + dx, my + dy]];
+    const keep = use.filter(p => Math.abs((p[0] - mx) * -dy + (p[1] - my) * dx) < 1.6);
+    if (keep.length < 8 || keep.length === use.length) break;
+    use = keep;
+  }
+  return line;
+}
+
+// 各辺を、法線方向で勾配が最大の位置（＝本当の紙の縁）へ吸着させる
+function snapQuad(q, mag, w, h, gt, R) {
+  const lines = [];
+  for (let i = 0; i < 4; i++) {
+    const a = q[i], b = q[(i + 1) % 4], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, nx = -uy, ny = ux, pts = [];
+    for (let t = 0.1; t < 0.9; t += 1.5 / L) {
+      const px = a[0] + (b[0] - a[0]) * t, py = a[1] + (b[1] - a[1]) * t;
+      if (px < 3 || py < 3 || px > w - 4 || py > h - 4) continue;
+      let bk = 0, bm = gt;
+      for (let k = -R; k <= R; k++) {
+        const x = Math.round(px + nx * k), y = Math.round(py + ny * k);
+        if (x < 0 || y < 0 || x >= w || y >= h) continue;
+        const m = mag[y * w + x] * (1 - 0.01 * Math.abs(k));   // 同程度なら元の位置に近い方
+        if (m > bm) { bm = m; bk = k; }
       }
-      const frac = area / mask.length;
-      const touches = tT + tB + tL + tR;
-      if (frac < 0.12 || frac > 0.97 || touches >= 3) continue; // 背景や小さなゴミは除外
-      const score = frac * (touches === 0 ? 1 : 0.7);
-      if (score > bestScore) { bestScore = score; bestComp = [tl, tr, br, bl]; }
+      if (bm > gt) pts.push([px + nx * bk, py + ny * bk]);
+    }
+    lines.push(pts.length >= 10 ? fitLine(pts) : [a, b]);
+  }
+  const out = [];
+  for (let i = 0; i < 4; i++) {
+    const A = lines[(i + 3) % 4], B = lines[i];
+    const X = lineIntersect(A[0], A[1], B[0], B[1]);
+    if (!X || Math.hypot(X[0] - q[i][0], X[1] - q[i][1]) > R * 3.5) return q;
+    out.push(X);
+  }
+  if (!isConvexQuad(out)) return q;
+  const r = polyArea(out) / polyArea(q);
+  return r > 0.8 && r < 1.2 ? out : q;
+}
+
+// 辺の近くの境界点に直線を当てはめ（外れ値を除去）、隣り合う直線の交点を新しい角にする
+function refineQuad(q, boundary, w, h) {
+  const diag = Math.hypot(w, h), near = diag * 0.03, lines = [];
+  for (let i = 0; i < 4; i++) {
+    const a = q[i], b = q[(i + 1) % 4], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
+    let pts = boundary.filter(p => {
+      if (p[0] <= 0 || p[1] <= 0 || p[0] >= w - 1 || p[1] >= h - 1) return false; // 画面端は人工的な境界
+      const t = ((p[0] - a[0]) * ux + (p[1] - a[1]) * uy) / L;
+      const dd = Math.abs((p[0] - a[0]) * -uy + (p[1] - a[1]) * ux);
+      return t > 0.08 && t < 0.92 && dd < near;
+    });
+    if (pts.length < 8) { lines.push([a, b]); continue; }
+    const line = fitLine(pts);
+    lines.push(line);
+  }
+  const out = [];
+  for (let i = 0; i < 4; i++) {
+    const A = lines[(i + 3) % 4], B = lines[i];
+    const X = lineIntersect(A[0], A[1], B[0], B[1]);
+    if (!X || Math.hypot(X[0] - q[i][0], X[1] - q[i][1]) > diag * 0.08) return q;
+    out.push(X);
+  }
+  if (!isConvexQuad(out)) return q;
+  const r = polyArea(out) / polyArea(q);
+  return r > 0.85 && r < 1.15 ? out : q;
+}
+
+// 四角形の各辺にエッジ（明暗の変化）があるか 0..1
+function edgeSupport(q, mag, w, h, gt) {
+  let tot = 0, hit = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i], b = q[(i + 1) % 4], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L < 4) return 0;
+    const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
+    const border = p => p[0] < 3 || p[1] < 3 || p[0] > w - 4 || p[1] > h - 4;
+    for (let t = 0.05; t < 0.95; t += 1 / L) {
+      const px = a[0] + (b[0] - a[0]) * t, py = a[1] + (b[1] - a[1]) * t;
+      tot++;
+      if (border([px, py])) { hit++; continue; }      // 画面端に接する辺は不問
+      let best = 0;
+      for (let k = -3; k <= 3; k++) {
+        const x = Math.round(px - uy * k), y = Math.round(py + ux * k);
+        if (x >= 0 && y >= 0 && x < w && y < h) best = Math.max(best, mag[y * w + x]);
+      }
+      if (best > gt) hit++;
     }
   }
-  if (!bestComp) return { quad: defaultQuad(w, h), found: false };
-  const quad = bestComp.map(p => [p[0] / sc, p[1] / sc]);
-  // 四辺の面積が極端に小さい（≒つぶれた）場合は失敗扱い
-  const area = Math.abs(quad.reduce((s, p, i) => {
-    const q = quad[(i + 1) % 4]; return s + p[0] * q[1] - q[0] * p[1];
-  }, 0)) / 2;
-  if (area < w * h * 0.08) return { quad: defaultQuad(w, h), found: false };
-  return { quad, found: true };
+  return tot ? hit / tot : 0;
+}
+
+function detectQuad(srcCanvas) {
+  const w = srcCanvas.width, h = srcCanvas.height;
+  const S = 360, sc = Math.min(1, S / Math.max(w, h));
+  const sw = Math.max(16, Math.round(w * sc)), sh = Math.max(16, Math.round(h * sc)), n = sw * sh;
+  const c = document.createElement('canvas');
+  c.width = sw; c.height = sh;
+  const cx = c.getContext('2d');
+  cx.imageSmoothingQuality = 'high';
+  cx.drawImage(srcCanvas, 0, 0, sw, sh);
+  const rgba = cx.getImageData(0, 0, sw, sh).data;
+  let R = new Float32Array(n), G = new Float32Array(n), B = new Float32Array(n);
+  for (let i = 0; i < n; i++) { R[i] = rgba[i * 4]; G[i] = rgba[i * 4 + 1]; B[i] = rgba[i * 4 + 2]; }
+  R = boxBlur(R, sw, sh, 1); G = boxBlur(G, sw, sh, 1); B = boxBlur(B, sw, sh, 1);
+  const gray = new Float32Array(n);
+  for (let i = 0; i < n; i++) gray[i] = (R[i] * 77 + G[i] * 150 + B[i] * 29) / 256;
+
+  // 勾配の大きさ（Sobel）
+  const mag = new Float32Array(n);
+  for (let y = 1; y < sh - 1; y++) for (let x = 1; x < sw - 1; x++) {
+    const i = y * sw + x;
+    const gx = -gray[i - sw - 1] + gray[i - sw + 1] - 2 * gray[i - 1] + 2 * gray[i + 1] - gray[i + sw - 1] + gray[i + sw + 1];
+    const gy = -gray[i - sw - 1] - 2 * gray[i - sw] - gray[i - sw + 1] + gray[i + sw - 1] + 2 * gray[i + sw] + gray[i + sw + 1];
+    mag[i] = Math.hypot(gx, gy) / 4;
+  }
+  const gHi = percentile(mag, 0.98), gt = Math.max(4, gHi * 0.28);
+
+  // 背景色（画像の縁の中央値）との色の差
+  const ring = [];
+  for (let x = 0; x < sw; x++) { ring.push(x, (sh - 1) * sw + x); }
+  for (let y = 0; y < sh; y++) { ring.push(y * sw, y * sw + sw - 1); }
+  const med = a => { const v = ring.map(i => a[i]).sort((p, q) => p - q); return v[v.length >> 1]; };
+  const mr = med(R), mg = med(G), mb = med(B);
+  const dist = new Float32Array(n);
+  for (let i = 0; i < n; i++) dist[i] = Math.hypot(R[i] - mr, G[i] - mg, B[i] - mb);
+
+  const thG = otsuThreshold(quantize(gray, 255));
+  const thD = otsuThreshold(quantize(dist, percentile(dist, 0.995)));
+  const thE = Math.max(1, Math.round(otsuThreshold(quantize(mag, gHi)) * 0.6));
+  const masks = [];
+  const m1 = new Uint8Array(n), m2 = new Uint8Array(n), m3 = new Uint8Array(n), m4 = new Uint8Array(n), m5 = new Uint8Array(n);
+  const dHi = percentile(dist, 0.995) || 1, eHi = gHi || 1;
+  for (let i = 0; i < n; i++) {
+    m1[i] = gray[i] > thG ? 1 : 0;
+    m2[i] = m1[i] ? 0 : 1;
+    m3[i] = dist[i] * 255 / dHi > thD ? 1 : 0;
+    m4[i] = mag[i] * 255 / eHi > thE ? 1 : 0;
+    m5[i] = mag[i] * 255 / eHi > thE * 0.45 ? 1 : 0;
+  }
+  masks.push(morph(morph(m1, sw, sh, 0), sw, sh, 1), morph(morph(m2, sw, sh, 0), sw, sh, 1),
+             morph(morph(m3, sw, sh, 0), sw, sh, 1),
+             morph(morph(m4, sw, sh, 1), sw, sh, 1),  // エッジは膨張して輪郭を閉じる
+             morph(morph(m5, sw, sh, 1), sw, sh, 1)); // 弱いエッジ（低コントラスト用）
+
+  let best = null, bestScore = 0; const cands = [];
+  for (const [mi, raw] of masks.entries()) {
+    const mask = fillHoles(raw, sw, sh);
+    for (const comp of components(mask, sw, sh, 3)) {
+      const frac = comp.length / n;
+      if (frac < 0.08 || frac > 0.97) continue;
+      const inC = new Uint8Array(n);
+      for (const p of comp) inC[p] = 1;
+      const boundary = [];
+      let tT = false, tB = false, tL = false, tR = false;
+      for (const p of comp) {
+        const x = p % sw, y = (p / sw) | 0;
+        if (x === 0) tL = true; if (x === sw - 1) tR = true; if (y === 0) tT = true; if (y === sh - 1) tB = true;
+        if (x === 0 || y === 0 || x === sw - 1 || y === sh - 1 || !inC[p - 1] || !inC[p + 1] || !inC[p - sw] || !inC[p + sw]) boundary.push([x, y]);
+      }
+      if (tT + tB + tL + tR >= 3) continue;
+      const hull = convexHull(boundary);
+      let quad = enclosingQuad(hull);
+      if (!quad) continue;
+      quad = orderQuad(quad);
+      if (!isConvexQuad(quad)) continue;
+      quad = refineQuad(quad, boundary, sw, sh);
+      quad = snapQuad(snapQuad(quad, mag, sw, sh, gt, Math.max(4, Math.round(Math.hypot(sw, sh) * 0.02))), mag, sw, sh, gt, 3);
+      quad = quad.map(p => [Math.min(sw - 1, Math.max(0, p[0])), Math.min(sh - 1, Math.max(0, p[1]))]);
+      if (!isConvexQuad(quad)) continue;
+      const qa = polyArea(quad), af = qa / n;
+      if (af < 0.1) continue;
+      const rect = Math.min(1, comp.length / qa);                  // 領域が四角形をどれだけ埋めるか
+      // 内角が極端でないか
+      let angOk = 1;
+      for (let i = 0; i < 4; i++) {
+        const a = quad[(i + 3) % 4], b = quad[i], d = quad[(i + 1) % 4];
+        const v1 = [a[0] - b[0], a[1] - b[1]], v2 = [d[0] - b[0], d[1] - b[1]];
+        const ang = Math.acos((v1[0] * v2[0] + v1[1] * v2[1]) / ((Math.hypot(...v1) * Math.hypot(...v2)) || 1)) * 180 / Math.PI;
+        if (ang < 50 || ang > 130) angOk = 0.25;
+      }
+      const es = edgeSupport(quad, mag, sw, sh, gt);
+      const score = Math.sqrt(af) * Math.pow(rect, 4) * (0.25 + 0.75 * es) * angOk;
+      cands.push({ mi, score, af, rect, es, quad: quad.map(p => [p[0] / sc, p[1] / sc]) });
+      if (score > bestScore) { bestScore = score; best = quad; }
+    }
+  }
+  if (!best || bestScore < 0.12) return { quad: defaultQuad(w, h), found: false };
+  return { quad: best.map(p => [p[0] / sc, p[1] / sc]), found: true, score: bestScore, cands };
 }
 
 /* ---------- OCR（Tesseract.js を同梱・端末内で実行） ---------- */
