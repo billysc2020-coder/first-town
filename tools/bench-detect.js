@@ -23,6 +23,8 @@ const oldFn = old.slice(old.indexOf('function detectQuad('), old.indexOf('/* ---
       '指が写り込む': { bg: '#3a332c', paper: '#f4f1e8', finger: true },
       '低コントラスト(弱い影)': { bg: '#c4bfb4', paper: '#eceae2', shadow: 0.12 },
       '低コントラスト(極端)': { bg: '#b9b4aa', paper: '#e9e6dd', shadow: true },
+      '書類が下にはみ出す(木の机)': { bg: 'wood', paper: '#dfe0dc', cut: true },
+      '照明ムラの木の机+はみ出す書類': { bg: 'wood', paper: '#cfd1cc', cut: true, glare: true },
       '背景ノイズ+汚れ': { bg: 'noise', paper: '#efe9d8', stain: true },
     };
     function scene(o) {
@@ -30,10 +32,11 @@ const oldFn = old.slice(old.indexOf('function detectQuad('), old.indexOf('/* ---
       if (o.bg === 'wood') { x.fillStyle = '#8a6a48'; x.fillRect(0, 0, W, H); for (let i = 0; i < 160; i++) { x.strokeStyle = `rgba(${40+rnd()*60|0},${25+rnd()*40|0},10,.35)`; x.lineWidth = 1 + rnd() * 3; x.beginPath(); const y0 = rnd() * H; x.moveTo(0, y0); x.bezierCurveTo(W * .3, y0 + rnd() * 40 - 20, W * .6, y0 + rnd() * 40 - 20, W, y0 + rnd() * 30 - 15); x.stroke(); } }
       else if (o.bg === 'noise') { x.fillStyle = '#7d8a7a'; x.fillRect(0, 0, W, H); for (let i = 0; i < 2500; i++) { x.fillStyle = `rgba(${rnd()*255|0},${rnd()*255|0},${rnd()*255|0},.35)`; x.fillRect(rnd() * W, rnd() * H, 6 + rnd() * 30, 2 + rnd() * 10); } }
       else { x.fillStyle = o.bg; x.fillRect(0, 0, W, H); }
+      if (o.glare) { const g = x.createLinearGradient(0, H * .75, W * .9, 0); g.addColorStop(0, 'rgba(255,225,170,0)'); g.addColorStop(.6, 'rgba(255,225,170,.35)'); g.addColorStop(1, 'rgba(255,230,180,.6)'); x.fillStyle = g; x.fillRect(0, 0, W, H); }
       // ランダムな透視四角形
       const cx = W / 2 + (rnd() - .5) * 80, cy = H / 2 + (rnd() - .5) * 60, rw = 330 + rnd() * 90, rh = 270 + rnd() * 80;
       const j = () => (rnd() - .5) * 120;
-      const q = [[cx - rw + j(), cy - rh + j()], [cx + rw + j(), cy - rh + j()], [cx + rw + j(), cy + rh + j()], [cx - rw + j(), cy + rh + j()]];
+      const q = o.cut ? [[240 + j() / 6, 230 + j() / 6], [1000 + j() / 6, 215 + j() / 6], [1030 + j() / 6, 1150], [225 + j() / 6, 1150]] : [[cx - rw + j(), cy - rh + j()], [cx + rw + j(), cy - rh + j()], [cx + rw + j(), cy + rh + j()], [cx - rw + j(), cy + rh + j()]];
       x.save(); x.shadowColor = 'rgba(0,0,0,.35)'; x.shadowBlur = 25; x.fillStyle = o.paper;
       x.beginPath(); q.forEach((p, i) => i ? x.lineTo(...p) : x.moveTo(...p)); x.closePath(); x.fill(); x.restore();
       x.save(); x.beginPath(); q.forEach((p, i) => i ? x.lineTo(...p) : x.moveTo(...p)); x.closePath(); x.clip();
@@ -45,6 +48,10 @@ const oldFn = old.slice(old.indexOf('function detectQuad('), old.indexOf('/* ---
       if (o.finger) { x.fillStyle = '#c99a7a'; x.beginPath(); const e = rnd() < .5 ? q[0] : q[2]; x.ellipse(e[0] + (e === q[0] ? -20 : 20), e[1] + (e === q[0] ? 60 : -60), 40, 95, e === q[0] ? .3 : .3, 0, 7); x.fill(); }
       // ノイズ
       const id = x.getImageData(0, 0, W, H), d = id.data; for (let i = 0; i < d.length; i += 4) { const n = (rnd() - .5) * 14; d[i] += n; d[i+1] += n; d[i+2] += n; } x.putImageData(id, 0, 0);
+      if (o.cut) { // 画像の外にはみ出した下側の角は、画像の下端との交点を正解とする
+        const at = (a, b) => [a[0] + (b[0] - a[0]) * ((H - 1 - a[1]) / (b[1] - a[1])), H - 1];
+        return { c, q: [q[0], q[1], at(q[1], q[2]), at(q[0], q[3])] };
+      }
       return { c, q };
     }
     const err = (a, q) => a.reduce((s, p, i) => s + Math.hypot(p[0] - q[i][0], p[1] - q[i][1]), 0) / 4;
