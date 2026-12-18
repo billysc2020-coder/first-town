@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Drive撮影">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<title>Drive撮影</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app">
+  <header>
+    <h1>Drive撮影</h1>
+    <button id="btnSettings" class="icon-btn" aria-label="設定">⚙</button>
+  </header>
+
+  <section id="camera">
+    <video id="video" playsinline muted autoplay></video>
+    <canvas id="canvas" hidden></canvas>
+    <div id="camMsg" class="cam-msg" hidden></div>
+    <div class="controls">
+      <label class="side-btn" title="カメラが使えない場合">
+        📁<input id="fileInput" type="file" accept="image/*" capture="environment" hidden>
+      </label>
+      <button id="btnShutter" class="shutter" aria-label="撮影"></button>
+      <button id="btnFlip" class="side-btn" aria-label="カメラ切替">🔄</button>
+    </div>
+  </section>
+
+  <section id="status" aria-live="polite">
+    <div id="statusText">準備中…</div>
+    <div id="folderInfo"></div>
+  </section>
+
+  <section id="log"></section>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="settingsForm">
+    <h2>設定</h2>
+    <label>Google OAuth クライアントID
+      <input id="inClient" type="text" placeholder="xxxxx.apps.googleusercontent.com" autocomplete="off">
+    </label>
+    <label>保存先 Drive フォルダ（URL または ID）
+      <input id="inFolder" type="text" placeholder="https://drive.google.com/drive/folders/..." autocomplete="off">
+    </label>
+    <label>ファイル名の接頭辞
+      <input id="inPrefix" type="text" placeholder="photo" autocomplete="off">
+    </label>
+    <label class="row"><input id="inAuto" type="checkbox"> 撮影したらすぐ保存する</label>
+    <menu>
+      <button value="cancel" type="button" id="btnCancel">閉じる</button>
+      <button value="ok" id="btnSave" class="primary">保存</button>
+    </menu>
+  </form>
+</dialog>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer onload="window.__gsiLoaded&&window.__gsiLoaded()"></script>
+</body>
+</html>

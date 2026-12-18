@@ -1,0 +1,31 @@
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#111;color:#eee;font-family:-apple-system,"Hiragino Sans",sans-serif}
+#app{display:flex;flex-direction:column;height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;justify-content:space-between;align-items:center;padding:8px 16px}
+h1{font-size:18px;margin:0}
+.icon-btn{background:none;border:0;color:#eee;font-size:24px;padding:4px 8px}
+#camera{position:relative;flex:1;min-height:0;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden}
+video{width:100%;height:100%;object-fit:cover}
+.cam-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;background:#000c}
+.controls{position:absolute;left:0;right:0;bottom:16px;display:flex;justify-content:space-around;align-items:center}
+.shutter{width:76px;height:76px;border-radius:50%;border:5px solid #fff;background:#ffffff33;padding:0}
+.shutter:active{background:#fff}
+.shutter:disabled{opacity:.4}
+.side-btn{width:52px;height:52px;border-radius:50%;background:#0008;border:0;color:#fff;font-size:24px;display:flex;align-items:center;justify-content:center}
+#status{padding:8px 16px;font-size:14px}
+#statusText.ok{color:#6ee787}#statusText.err{color:#ff7b72}
+#folderInfo{color:#999;font-size:12px;margin-top:2px;word-break:break-all}
+#log{max-height:22vh;overflow:auto;padding:0 16px 8px;font-size:13px}
+.item{display:flex;gap:8px;align-items:center;padding:4px 0;border-top:1px solid #2a2a2a}
+.item img{width:40px;height:40px;object-fit:cover;border-radius:4px}
+.item .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item button{background:#238636;color:#fff;border:0;border-radius:6px;padding:6px 10px}
+.item a{color:#58a6ff}
+dialog{width:min(92vw,420px);border:0;border-radius:12px;background:#1c1c1c;color:#eee;padding:16px}
+dialog::backdrop{background:#000a}
+dialog label{display:block;margin:10px 0;font-size:13px}
+dialog input[type=text]{width:100%;margin-top:4px;padding:10px;border-radius:8px;border:1px solid #444;background:#111;color:#eee;font-size:16px}
+dialog label.row{display:flex;gap:8px;align-items:center}
+menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:12px 0 0}
+menu button{padding:10px 16px;border-radius:8px;border:0;background:#333;color:#eee}
+menu .primary{background:#238636}
