@@ -50,6 +50,7 @@
   #busy.on { display:flex; }
   input[type=file] { display:none; }
   .opts { flex-wrap:wrap; }
+  .opts + .opts { border-top:0; padding-top:0; }
   .ck { display:flex; align-items:center; gap:6px; }
   #busy span { white-space:pre-line; word-break:break-all; background:#1a2027; padding:14px 20px; border-radius:12px; text-align:center; max-width:80vw; }
   .warn { position:absolute; top:6px; left:6px; z-index:1; background:#ffb020; color:#2a1a00; font-size:12px; font-weight:700; padding:2px 8px; border-radius:999px; }
@@ -66,17 +67,22 @@
   <header><span>スキャン補正PDF</span><small id="count"></small></header>
   <div id="grid"></div>
   <div class="opts">
-    用紙：
-    <select id="paper">
-      <option value="fit">写真のサイズ</option>
-      <option value="a4">A4</option>
-    </select>
+    保存形式：
+    <label class="ck"><input type="radio" name="fmt" id="fmtPdf" value="pdf" checked> PDF</label>
+    <label class="ck"><input type="radio" name="fmt" id="fmtJpg" value="jpg"> JPEG</label>
     変換：
     <select id="defFilter">
       <option value="enhance">くっきり</option>
       <option value="color">カラー</option>
       <option value="gray">グレー</option>
       <option value="bw">白黒</option>
+    </select>
+  </div>
+  <div class="opts" id="pdfOpts">
+    PDFの用紙：
+    <select id="paper">
+      <option value="fit">写真のサイズ</option>
+      <option value="a4">A4</option>
     </select>
     <label class="ck"><input type="checkbox" id="ocr"> 文字検索できるPDF（OCR・時間がかかります）</label>
   </div>
@@ -86,8 +92,7 @@
     <label class="btn" for="dir">📁 フォルダ</label>
   </div>
   <div class="bar" style="border-top:0;padding-top:0">
-    <button id="saveJpg" disabled>JPEGで保存</button>
-    <button class="primary" id="makePdf" disabled>PDFにする</button>
+    <button class="primary" id="save" disabled>保存する</button>
   </div>
   <input id="cam" type="file" accept="image/*" capture="environment">
   <input id="pick" type="file" accept="image/*" multiple>

@@ -695,8 +695,7 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
     const grid = $('grid');
     grid.innerHTML = '';
     $('count').textContent = pages.length ? `${pages.length}ページ` : '';
-    $('makePdf').disabled = !pages.length;
-    $('saveJpg').disabled = !pages.length;
+    $('save').disabled = !pages.length;
     if (!pages.length) {
       grid.innerHTML = '<div class="empty"><b>書類を撮影して、きれいなPDFに</b><br>下の「撮影」「写真を選ぶ」「フォルダ」から始めましょう<br>斜めに撮ってもOK。四隅を自動で補正します</div>';
       return;
@@ -983,10 +982,16 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
     try { const r = await saveFiles(files); if (r !== 'cancel') toast(`JPEGを${files.length}枚保存しました`); }
     catch (e) { toast('保存できませんでした'); }
   }
-  $('saveJpg').onclick = () => exportJpeg(pages);
+
+  /* --- 保存（形式はラジオボタンで選択） --- */
+  const fmt = () => document.querySelector('input[name=fmt]:checked').value;
+  const syncFmt = () => { $('pdfOpts').style.display = fmt() === 'pdf' ? 'flex' : 'none'; $('save').textContent = fmt() === 'pdf' ? 'PDFで保存する' : 'JPEGで保存する'; };
+  document.querySelectorAll('input[name=fmt]').forEach(r => r.onchange = syncFmt);
+  $('save').onclick = () => fmt() === 'pdf' ? savePdf() : exportJpeg(pages);
+  syncFmt();
 
   /* --- PDF 出力（OCR は任意） --- */
-  $('makePdf').onclick = async () => {
+  async function savePdf() {
     const useOcr = $('ocr').checked;
     let blob;
     try {
@@ -1011,7 +1016,7 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
     }
     try { const r = await saveFiles([{ blob, name: `scan-${stamp()}.pdf` }]); if (r !== 'cancel') toast('PDFを保存しました'); }
     catch (e) { toast('保存をキャンセルしました'); }
-  };
+  }
 
   // Claude の公開ページ内では学習データを配信できないため OCR は隠す（Pages 版で利用可）
   if (window.claude) $('ocr').closest('.ck').style.display = 'none';
