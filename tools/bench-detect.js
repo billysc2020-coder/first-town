@@ -25,6 +25,7 @@ const oldFn = old.slice(old.indexOf('function detectQuad('), old.indexOf('/* ---
       '低コントラスト(極端)': { bg: '#b9b4aa', paper: '#e9e6dd', shadow: true },
       '書類が下にはみ出す(木の机)': { bg: 'wood', paper: '#dfe0dc', cut: true },
       '照明ムラの木の机+はみ出す書類': { bg: 'wood', paper: '#cfd1cc', cut: true, glare: true },
+      '机の反射の筋+青みの紙': { bg: 'wood', paper: '#dfe3ea', streaks: true, glare: true },
       '背景ノイズ+汚れ': { bg: 'noise', paper: '#efe9d8', stain: true },
     };
     function scene(o) {
@@ -45,6 +46,10 @@ const oldFn = old.slice(old.indexOf('function detectQuad('), old.indexOf('/* ---
       if (o.shadow) { const g = x.createLinearGradient(q[0][0], q[0][1], q[2][0], q[2][1]); g.addColorStop(0, 'rgba(0,0,0,0)'); const a = o.shadow === true ? 1 : o.shadow; g.addColorStop(.55, `rgba(0,0,0,${.08*a})`); g.addColorStop(1, `rgba(0,0,0,${.42*a})`); x.fillStyle = g; x.fillRect(0, 0, W, H); }
       if (o.stain) { for (let i = 0; i < 6; i++) { x.fillStyle = 'rgba(120,90,50,.25)'; x.beginPath(); x.ellipse(cx + (rnd()-.5)*rw, cy + (rnd()-.5)*rh, 25 + rnd()*50, 20 + rnd()*40, 0, 0, 7); x.fill(); } }
       x.restore();
+      if (o.streaks) { // 机の木目に映った反射: 紙の上辺から写真の上端へ伸びる低彩度の明るい帯
+        x.fillStyle = 'rgba(214,218,224,.9)';
+        for (const sx of [q[0][0] + 70, q[0][0] + 230]) { x.beginPath(); x.moveTo(sx, 0); x.lineTo(sx + 38, 0); x.lineTo(sx + 60, q[0][1] + 8); x.lineTo(sx + 22, q[0][1] + 8); x.closePath(); x.fill(); }
+      }
       if (o.finger) { x.fillStyle = '#c99a7a'; x.beginPath(); const e = rnd() < .5 ? q[0] : q[2]; x.ellipse(e[0] + (e === q[0] ? -20 : 20), e[1] + (e === q[0] ? 60 : -60), 40, 95, e === q[0] ? .3 : .3, 0, 7); x.fill(); }
       // ノイズ
       const id = x.getImageData(0, 0, W, H), d = id.data; for (let i = 0; i < d.length; i += 4) { const n = (rnd() - .5) * 14; d[i] += n; d[i+1] += n; d[i+2] += n; } x.putImageData(id, 0, 0);
