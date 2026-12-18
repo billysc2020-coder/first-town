@@ -51,7 +51,8 @@
   input[type=file] { display:none; }
   .opts { flex-wrap:wrap; }
   .ck { display:flex; align-items:center; gap:6px; }
-  #busy span { background:#1a2027; padding:14px 20px; border-radius:12px; text-align:center; max-width:80vw; }
+  #busy span { white-space:pre-line; word-break:break-all; background:#1a2027; padding:14px 20px; border-radius:12px; text-align:center; max-width:80vw; }
+  .warn { position:absolute; top:6px; left:6px; z-index:1; background:#ffb020; color:#2a1a00; font-size:12px; font-weight:700; padding:2px 8px; border-radius:999px; }
   #zoombar { position:absolute; right:10px; bottom:10px; display:flex; flex-direction:column; gap:8px; z-index:2; }
   #zoombar button { padding:8px 12px; background:rgba(26,32,39,.85); font-size:16px; }
   #toast { position:fixed; left:50%; bottom:110px; transform:translateX(-50%); background:#2b343d; color:#fff; padding:10px 16px; border-radius:10px; font-size:14px; max-width:86vw; opacity:0; pointer-events:none; transition:opacity .2s; z-index:10; }
@@ -70,11 +71,19 @@
       <option value="fit">写真のサイズ</option>
       <option value="a4">A4</option>
     </select>
+    変換：
+    <select id="defFilter">
+      <option value="enhance">くっきり</option>
+      <option value="color">カラー</option>
+      <option value="gray">グレー</option>
+      <option value="bw">白黒</option>
+    </select>
     <label class="ck"><input type="checkbox" id="ocr"> 文字検索できるPDF（OCR・時間がかかります）</label>
   </div>
   <div class="bar">
     <label class="btn" for="cam">📷 撮影</label>
     <label class="btn" for="pick">🖼 写真を選ぶ</label>
+    <label class="btn" for="dir">📁 フォルダ</label>
   </div>
   <div class="bar" style="border-top:0;padding-top:0">
     <button id="saveJpg" disabled>JPEGで保存</button>
@@ -82,6 +91,7 @@
   </div>
   <input id="cam" type="file" accept="image/*" capture="environment">
   <input id="pick" type="file" accept="image/*" multiple>
+  <input id="dir" type="file" webkitdirectory multiple>
 </section>
 
 <!-- 編集：四隅調整 -->

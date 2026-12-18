@@ -562,10 +562,10 @@ async function stopOcr() {
 const CJK = '\\u3000-\\u9fff\\uff00-\\uffef';
 const tidy = t => t.replace(new RegExp(`([${CJK}]) +(?=[${CJK}])`, 'g'), '$1').trim();
 
-// canvas を認識して [{text, x0,y0,x1,y1}] （画像のピクセル座標）を返す
-async function recognizeLines(canvas) {
+// 画像(Blob/canvas)を認識して [{text, x0,y0,x1,y1}] （画像のピクセル座標）を返す
+async function recognizeLines(image) {
   const w = await getOcrWorker();
-  const { data } = await w.recognize(canvas, {}, { blocks: true });
+  const { data } = await w.recognize(image, {}, { blocks: true });
   let lines = data.lines;
   if (!lines && data.blocks) {
     lines = [];
@@ -578,14 +578,9 @@ async function recognizeLines(canvas) {
 
 /* ---------- PDF 生成（JPEG + 透明テキスト層） ---------- */
 
-async function canvasToJpeg(canvas, q = 0.88) {
-  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', q));
-  return new Uint8Array(await blob.arrayBuffer());
-}
-
 const hex16 = s => { let o = ''; for (let i = 0; i < s.length; i++) o += s.charCodeAt(i).toString(16).padStart(4, '0'); return o; };
 
-// pages: [{ canvas, lines? }]
+// pages: [{ blob(JPEG), w, h, lines? }]
 async function buildPdf(pages, paper) {
   const enc = new TextEncoder();
   const chunks = [], offsets = [];
@@ -608,7 +603,7 @@ async function buildPdf(pages, paper) {
   begin(6); push(`<< /Length ${cmap.length} >>\nstream\n${cmap}\nendstream\nendobj\n`);
 
   for (let i = 0; i < n; i++) {
-    const cv = pages[i].canvas, jpg = await canvasToJpeg(cv);
+    const cv = { width: pages[i].w, height: pages[i].h }, jpg = new Uint8Array(await pages[i].blob.arrayBuffer());
     const imgId = FIRST + 3 * i, ctId = FIRST + 1 + 3 * i, pgId = FIRST + 2 + 3 * i;
     let pw, ph, x = 0, y = 0, dw, dh;
     if (paper === 'a4') {
@@ -703,13 +698,13 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
     $('makePdf').disabled = !pages.length;
     $('saveJpg').disabled = !pages.length;
     if (!pages.length) {
-      grid.innerHTML = '<div class="empty"><b>書類を撮影して、きれいなPDFに</b><br>下の「撮影」か「写真を選ぶ」から始めましょう<br>斜めに撮ってもOK。四隅を自動で補正します</div>';
+      grid.innerHTML = '<div class="empty"><b>書類を撮影して、きれいなPDFに</b><br>下の「撮影」「写真を選ぶ」「フォルダ」から始めましょう<br>斜めに撮ってもOK。四隅を自動で補正します</div>';
       return;
     }
     pages.forEach((p, i) => {
       const el = document.createElement('div');
       el.className = 'card';
-      el.innerHTML = `<img alt=""><div class="row"><span>${i + 1}</span><span><button data-a="l">◀</button> <button data-a="r">▶</button> <button data-a="j">JPG</button> <button class="danger" data-a="d">🗑</button></span></div>`;
+      el.innerHTML = `${p.found === false ? '<div class="warn">要確認</div>' : ''}<img alt=""><div class="row"><span>${i + 1}</span><span><button data-a="l">◀</button> <button data-a="r">▶</button> <button data-a="j">JPG</button> <button class="danger" data-a="d">🗑</button></span></div>`;
       el.querySelector('img').src = p.thumb;
       el.querySelector('img').onclick = () => openEditor(p, i);
       el.querySelector('[data-a=l]').onclick = () => { if (i > 0) { [pages[i - 1], pages[i]] = [pages[i], pages[i - 1]]; renderHome(); } };
@@ -732,21 +727,64 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
     return c;
   }
 
+  const baseName = f => f.name.replace(/\.[^.]+$/, '');
+
+  // 補正 → JPEG(Blob) と サムネイルにして保持する（canvas は残さない）
+  async function finalizePage(p, src) {
+    const out = applyFilter(warpQuad(src, p.quad), p.filter);
+    const t = document.createElement('canvas'), k = 360 / Math.max(out.width, out.height);
+    t.width = Math.max(1, Math.round(out.width * k)); t.height = Math.max(1, Math.round(out.height * k));
+    t.getContext('2d').drawImage(out, 0, 0, t.width, t.height);
+    p.blob = await new Promise(r => out.toBlob(r, 'image/jpeg', 0.9));
+    p.w = out.width; p.h = out.height; p.ocr = null;
+    p.thumb = t.toDataURL('image/jpeg', 0.7);
+  }
+
   async function onFiles(files) {
     for (const file of files) {
       let src;
       try { src = await busy(() => loadFile(file), '読み込み中…'); } catch (e) { toast('画像を読み込めませんでした'); continue; }
       const { quad, found } = await busy(() => detectQuad(src), '書類を検出中…');
-      const page = { src, quad, filter: 'enhance', out: null, thumb: null, ocr: null, found };
+      const page = { file, name: baseName(file), src, quad, filter: $('defFilter').value, found };
       await new Promise(res => openEditor(page, -1, res));
     }
   }
+
+  // フォルダ内の画像をまとめて自動変換（検出できなかったものは「要確認」印を付ける）
+  async function onFolder(all) {
+    const isImg = f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|bmp|gif|heic|heif|avif)$/i.test(f.name);
+    const files = all.filter(isImg).sort((a, b) =>
+      (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, 'ja', { numeric: true }));
+    if (!files.length) { toast('フォルダに画像がありませんでした'); return; }
+    let ok = 0, review = 0, bad = 0;
+    $('busy').classList.add('on');
+    try {
+      for (let i = 0; i < files.length; i++) {
+        setBusy(`変換中… ${i + 1}/${files.length}枚\n${files[i].name}`);
+        await new Promise(r => setTimeout(r, 20));            // 画面を更新させる
+        try {
+          const src = await loadFile(files[i]);
+          const { quad, found } = detectQuad(src);
+          const p = { file: files[i], name: baseName(files[i]), quad, filter: $('defFilter').value, found };
+          await finalizePage(p, src);
+          pages.push(p); ok++; if (!found) review++;
+        } catch (e) { console.error(files[i].name, e); bad++; }
+      }
+    } finally { $('busy').classList.remove('on'); }
+    renderHome();
+    toast(`${ok}枚を変換しました` + (review ? `（${review}枚は四隅を検出できず「要確認」）` : '') + (bad ? `／${bad}枚は読み込めませんでした` : ''));
+  }
   $('cam').onchange = e => { onFiles([...e.target.files]); e.target.value = ''; };
   $('pick').onchange = e => { onFiles([...e.target.files]); e.target.value = ''; };
+  $('dir').onchange = e => { onFolder([...e.target.files]); e.target.value = ''; };
 
   /* --- エディタ（ズーム・パン・ルーペ） --- */
   let editDone = null;
-  function openEditor(page, index, done) {
+  async function openEditor(page, index, done) {
+    if (!page.src) {
+      try { page.src = await busy(() => loadFile(page.file), '読み込み中…'); }
+      catch (e) { toast('元の画像を読み込めませんでした'); if (done) done(); return; }
+    }
     cur = { src: page.src, quad: page.quad.map(p => p.slice()), filter: page.filter, page };
     editIndex = index; editDone = done || null;
     previewing = false; drag = -1; ptrs.clear(); pinch = null; panLast = null;
@@ -917,17 +955,14 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
     cur.quad = r.quad; draw();
     $('edHint').textContent = r.found ? '自動検出しました' : '検出できませんでした';
   };
-  function closeEditor() { show('home'); renderHome(); if (editDone) { const d = editDone; editDone = null; d(); } }
+  function closeEditor() { if (cur && cur.page) cur.page.src = null; show('home'); renderHome(); if (editDone) { const d = editDone; editDone = null; d(); } }
   $('edCancel').onclick = closeEditor;
   $('edDone').onclick = async () => {
     if (!isConvex(cur.quad)) { toast('四隅の順番がねじれています。位置を調整してください'); return; }
-    await busy(() => {
-      const out = render();
-      const t = document.createElement('canvas'), s = 360 / Math.max(out.width, out.height);
-      t.width = Math.max(1, Math.round(out.width * s)); t.height = Math.max(1, Math.round(out.height * s));
-      t.getContext('2d').drawImage(out, 0, 0, t.width, t.height);
+    await busy(async () => {
       const p = cur.page;
-      Object.assign(p, { quad: cur.quad, filter: cur.filter, out, ocr: null, thumb: t.toDataURL('image/jpeg', 0.7), found: true });
+      Object.assign(p, { quad: cur.quad, filter: cur.filter, found: true });
+      await finalizePage(p, cur.src);
       if (editIndex >= 0) pages[editIndex] = p; else pages.push(p);
     }, '補正中…');
     closeEditor();
@@ -939,9 +974,10 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
     const files = [];
     await busy(async () => {
       for (let i = 0; i < list.length; i++) {
-        const blob = await new Promise(r => list[i].out.toBlob(r, 'image/jpeg', 0.92));
-        const no = String((startIndex ?? i) + 1).padStart(2, '0');
-        files.push({ blob, name: list.length === 1 ? `scan-${stamp()}-${no}.jpg` : `scan-${stamp()}-${String(i + 1).padStart(2, '0')}.jpg` });
+        const p = list[i], no = String((startIndex ?? i) + 1).padStart(2, '0');
+        let name = p.name ? `${p.name}.jpg` : `scan-${stamp()}-${no}.jpg`;
+        if (files.some(f => f.name === name)) name = name.replace(/\.jpg$/, `-${i + 1}.jpg`);   // 同名は連番で区別
+        files.push({ blob: p.blob, name });
       }
     }, 'JPEGを作成中…');
     try { const r = await saveFiles(files); if (r !== 'cancel') toast(`JPEGを${files.length}枚保存しました`); }
@@ -961,12 +997,12 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
               if (pages[i].ocr) continue;
               ocrProgress = p => setBusy(`文字を認識中… ${i + 1}/${pages.length}ページ ${Math.round(p * 100)}%`);
               setBusy(`文字認識の準備中… ${i + 1}/${pages.length}ページ`);
-              pages[i].ocr = await recognizeLines(pages[i].out);
+              pages[i].ocr = await recognizeLines(pages[i].blob);
             }
           } finally { await stopOcr(); }
         }
         setBusy('PDFを作成中…');
-        return buildPdf(pages.map(p => ({ canvas: p.out, lines: useOcr ? p.ocr : null })), $('paper').value);
+        return buildPdf(pages.map(p => ({ blob: p.blob, w: p.w, h: p.h, lines: useOcr ? p.ocr : null })), $('paper').value);
       }, '準備中…');
     } catch (e) {
       console.error(e);
