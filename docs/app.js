@@ -809,8 +809,10 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
   // ドラッグ中の角を指で隠さないよう、拡大ルーペを別の場所に出す
   function drawLoupe(p) {
     const R = 62, mag = 3, W = view.w, H = view.h;
-    const cx_ = p[0] < W / 2 ? W - R - 10 : R + 10;
-    const cy_ = p[1] < 170 ? H - R - 10 : R + 10;
+    // 基本は左上。ドラッグ中の角がその下にあるときだけ右上へ逃がす
+    const inTopLeft = p[0] < R * 2 + 70 && p[1] < R * 2 + 70;
+    const cx_ = inTopLeft ? W - R - 10 : R + 10;
+    const cy_ = R + 10;
     ctx.save();
     ctx.beginPath(); ctx.arc(cx_, cy_, R, 0, Math.PI * 2); ctx.clip();
     ctx.fillStyle = '#000'; ctx.fillRect(cx_ - R, cy_ - R, R * 2, R * 2);
