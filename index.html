@@ -46,9 +46,9 @@
     <label>Google OAuth クライアントID
       <input id="inClient" type="text" placeholder="xxxxx.apps.googleusercontent.com" autocomplete="off">
     </label>
-    <label>保存先 Drive フォルダ（URL または ID）
-      <input id="inFolder" type="text" placeholder="https://drive.google.com/drive/folders/..." autocomplete="off">
-    </label>
+    <div class="field">保存先 Drive フォルダ
+      <button type="button" id="btnPick" class="pick">📂 <span id="pickName">フォルダを選択…</span></button>
+    </div>
     <label>ファイル名の接頭辞
       <input id="inPrefix" type="text" placeholder="photo" autocomplete="off">
     </label>
@@ -58,6 +58,18 @@
       <button value="ok" id="btnSave" class="primary">保存</button>
     </menu>
   </form>
+</dialog>
+
+<dialog id="dlgPick">
+  <h2>保存先フォルダを選択</h2>
+  <div id="crumbs"></div>
+  <div id="folderList"></div>
+  <div id="pickMsg"></div>
+  <menu>
+    <button type="button" id="btnNewFolder">＋新規フォルダ</button>
+    <button type="button" id="btnPickCancel">戻る</button>
+    <button type="button" id="btnPickOk" class="primary">ここを選択</button>
+  </menu>
 </dialog>
 
 <script src="config.js"></script>

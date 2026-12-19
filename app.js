@@ -4,7 +4,7 @@ const SCOPE = "https://www.googleapis.com/auth/drive"; // 既存フォルダへ�
 const LS = "driveCam.settings.v1";
 
 const defaults = Object.assign({ CLIENT_ID: "", FOLDER: "", PREFIX: "photo" }, window.APP_CONFIG || {});
-let settings = Object.assign({ clientId: defaults.CLIENT_ID, folder: defaults.FOLDER, prefix: defaults.PREFIX, auto: true },
+let settings = Object.assign({ clientId: defaults.CLIENT_ID, folder: defaults.FOLDER, folderId: "", folderName: "", prefix: defaults.PREFIX, auto: true },
   JSON.parse(localStorage.getItem(LS) || "{}"));
 
 let stream = null, facing = "environment";
@@ -12,13 +12,14 @@ let token = null, tokenExp = 0, tokenClient = null;
 
 function saveSettings() { localStorage.setItem(LS, JSON.stringify(settings)); }
 function folderId() {
+  if (settings.folderId) return settings.folderId;
   const s = (settings.folder || "").trim();
   const m = s.match(/folders\/([\w-]+)/) || s.match(/[?&]id=([\w-]+)/);
   return m ? m[1] : (/^[\w-]{10,}$/.test(s) ? s : "");
 }
 function setStatus(t, cls = "") { const e = $("statusText"); e.textContent = t; e.className = cls; }
 function refreshInfo() {
-  $("folderInfo").textContent = folderId() ? "保存先フォルダ: " + folderId() : "保存先フォルダ未設定（⚙から設定）";
+  $("folderInfo").textContent = folderId() ? "保存先フォルダ: " + (settings.folderName || folderId()) : "保存先フォルダ未設定（⚙から選択）";
 }
 
 /* ---------- Camera ---------- */
@@ -138,6 +139,85 @@ function updateReady() {
   refreshInfo();
 }
 
+/* ---------- Folder picker (Drive API) ---------- */
+let pending = { id: "", name: "" };
+let nav = []; // [{id,name}] 現在の階層（先頭は仮想ルート）
+const FOLDER_MIME = "application/vnd.google-apps.folder";
+function showPending() { $("pickName").textContent = pending.id ? pending.name : "フォルダを選択…"; }
+
+async function driveGet(q, extra = "") {
+  const tk = await getToken(true);
+  let out = [], pageToken = "";
+  do {
+    const url = "https://www.googleapis.com/drive/v3/files?pageSize=200&orderBy=name&supportsAllDrives=true&includeItemsFromAllDrives=true"
+      + "&fields=nextPageToken,files(id,name)&q=" + encodeURIComponent(q) + extra + (pageToken ? "&pageToken=" + pageToken : "");
+    const r = await fetch(url, { headers: { Authorization: "Bearer " + tk } });
+    if (!r.ok) { let m = r.status + ""; try { m = (await r.json()).error.message; } catch (_) {} throw new Error(m); }
+    const j = await r.json(); out = out.concat(j.files || []); pageToken = j.nextPageToken || "";
+  } while (pageToken);
+  return out;
+}
+
+async function renderPicker() {
+  const cur = nav[nav.length - 1];
+  $("pickMsg").textContent = "";
+  const cr = $("crumbs"); cr.textContent = "";
+  nav.forEach((n, i) => {
+    if (i) cr.append(" ＞ ");
+    if (i < nav.length - 1) { const a = document.createElement("a"); a.href = "#"; a.textContent = n.name;
+      a.onclick = (e) => { e.preventDefault(); nav = nav.slice(0, i + 1); renderPicker(); }; cr.append(a); }
+    else cr.append(n.name);
+  });
+  $("btnPickOk").disabled = cur.id === "virtual" || cur.id === "shared";
+  $("btnNewFolder").disabled = $("btnPickOk").disabled;
+  const list = $("folderList"); list.textContent = "読み込み中…";
+  try {
+    let items = [];
+    if (cur.id === "virtual") {
+      items = [{ id: "root", name: "マイドライブ", icon: "🗂" }, { id: "shared", name: "共有アイテム", icon: "👥" }];
+    } else if (cur.id === "shared") {
+      items = await driveGet(`sharedWithMe and mimeType='${FOLDER_MIME}' and trashed=false`);
+    } else {
+      items = await driveGet(`'${cur.id}' in parents and mimeType='${FOLDER_MIME}' and trashed=false`);
+    }
+    list.textContent = "";
+    if (!items.length) { const d = document.createElement("div"); d.className = "empty"; d.textContent = "サブフォルダはありません"; list.append(d); }
+    items.forEach((f) => {
+      const b = document.createElement("button"); b.type = "button";
+      b.textContent = (f.icon || "📁") + " " + f.name;
+      b.onclick = () => { nav.push({ id: f.id, name: f.name }); renderPicker(); };
+      list.append(b);
+    });
+  } catch (e) { list.textContent = ""; $("pickMsg").textContent = "読み込み失敗: " + e.message; }
+}
+
+$("btnPick").onclick = async () => {
+  const cid = $("inClient").value.trim();
+  if (!cid) return alert("先にクライアントIDを入力してください");
+  if (cid !== settings.clientId) { settings.clientId = cid; tokenClient = null; token = null; saveSettings(); }
+  initAuth();
+  try { await getToken(true); } catch (e) { return alert("Googleログイン失敗: " + e.message); }
+  nav = [{ id: "virtual", name: "場所" }];
+  $("dlgPick").showModal(); renderPicker();
+};
+$("btnPickCancel").onclick = () => $("dlgPick").close();
+$("btnPickOk").onclick = () => {
+  const cur = nav[nav.length - 1];
+  pending = { id: cur.id === "root" ? "root" : cur.id, name: nav.slice(1).map((n) => n.name).join(" / ") };
+  showPending(); $("dlgPick").close();
+};
+$("btnNewFolder").onclick = async () => {
+  const name = prompt("新しいフォルダ名"); if (!name) return;
+  try {
+    const tk = await getToken(true);
+    const r = await fetch("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name", {
+      method: "POST", headers: { Authorization: "Bearer " + tk, "Content-Type": "application/json" },
+      body: JSON.stringify({ name, mimeType: FOLDER_MIME, parents: [nav[nav.length - 1].id] }) });
+    if (!r.ok) throw new Error((await r.json()).error.message);
+    const f = await r.json(); nav.push({ id: f.id, name: f.name }); renderPicker();
+  } catch (e) { $("pickMsg").textContent = "作成失敗: " + e.message; }
+};
+
 /* ---------- Events ---------- */
 $("btnShutter").onclick = async () => {
   if (!settings.clientId || !folderId()) return $("btnSettings").click();
@@ -156,7 +236,7 @@ $("fileInput").onchange = (e) => {
 };
 $("btnFlip").onclick = () => { facing = facing === "environment" ? "user" : "environment"; startCamera(); };
 $("btnSettings").onclick = () => {
-  $("inClient").value = settings.clientId; $("inFolder").value = settings.folder;
+  $("inClient").value = settings.clientId; pending = { id: folderId(), name: settings.folderName || folderId() }; showPending();
   $("inPrefix").value = settings.prefix; $("inAuto").checked = settings.auto;
   $("dlg").showModal();
 };
@@ -164,7 +244,8 @@ $("btnCancel").onclick = () => $("dlg").close();
 $("settingsForm").onsubmit = () => {
   const newClient = $("inClient").value.trim();
   if (newClient !== settings.clientId) { tokenClient = null; token = null; }
-  settings.clientId = newClient; settings.folder = $("inFolder").value.trim();
+  settings.clientId = newClient;
+  if (pending.id) { settings.folderId = pending.id; settings.folderName = pending.name; }
   settings.prefix = ($("inPrefix").value.trim() || "photo").replace(/[\\/:*?"<>|]/g, "_");
   settings.auto = $("inAuto").checked;
   saveSettings(); initAuth(); updateReady();
