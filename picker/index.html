@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b3d2e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="写真→Drive">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<title>写真→Drive</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app">
+  <header>
+    <h1>写真→Drive</h1>
+    <button id="btnSettings" class="icon-btn" aria-label="設定">⚙</button>
+  </header>
+
+  <section id="top">
+    <div id="folderInfo"></div>
+    <label id="btnChoose" class="big">📷 写真を選ぶ
+      <input id="fileInput" type="file" accept="image/*" multiple hidden>
+    </label>
+    <div id="statusText">準備中…</div>
+    <div id="bar" hidden><div id="barIn"></div></div>
+    <button id="btnRetry" class="retry" hidden>失敗した写真を再送</button>
+  </section>
+
+  <section id="list"></section>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="settingsForm">
+    <h2>設定</h2>
+    <label>Google OAuth クライアントID
+      <input id="inClient" type="text" placeholder="xxxxx.apps.googleusercontent.com" autocomplete="off">
+    </label>
+    <div class="field">保存先 Drive フォルダ
+      <button type="button" id="btnPick" class="pick">📂 <span id="pickName">フォルダを選択…</span></button>
+    </div>
+    <label class="row"><input id="inAuto" type="checkbox"> 選んだらすぐ保存を始める</label>
+    <menu>
+      <button value="cancel" type="button" id="btnCancel">閉じる</button>
+      <button value="ok" id="btnSave" class="primary">保存</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="dlgPick">
+  <h2>保存先フォルダを選択</h2>
+  <div id="crumbs"></div>
+  <div id="folderList"></div>
+  <div id="pickMsg"></div>
+  <menu>
+    <button type="button" id="btnNewFolder">＋新規フォルダ</button>
+    <button type="button" id="btnPickCancel">戻る</button>
+    <button type="button" id="btnPickOk" class="primary">ここを選択</button>
+  </menu>
+</dialog>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer onload="window.__gsiLoaded&&window.__gsiLoaded()"></script>
+</body>
+</html>

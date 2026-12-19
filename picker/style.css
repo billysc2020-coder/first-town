@@ -1,0 +1,39 @@
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#0f1411;color:#eee;font-family:-apple-system,"Hiragino Sans",sans-serif}
+#app{display:flex;flex-direction:column;height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;justify-content:space-between;align-items:center;padding:8px 16px}
+h1{font-size:18px;margin:0}
+.icon-btn{background:none;border:0;color:#eee;font-size:24px;padding:4px 8px}
+#top{padding:8px 16px}
+#folderInfo{color:#9a9;font-size:12px;margin-bottom:10px;word-break:break-all}
+.big{display:block;text-align:center;background:#188038;color:#fff;font-size:20px;font-weight:600;padding:18px;border-radius:14px}
+.big:active{background:#126b2f}
+#statusText{margin-top:12px;font-size:14px}
+#statusText.ok{color:#6ee787}#statusText.err{color:#ff7b72}
+#bar{height:6px;background:#2a332d;border-radius:3px;margin-top:8px;overflow:hidden}
+#barIn{height:100%;width:0;background:#34a853;transition:width .2s}
+.retry{margin-top:10px;background:#b08800;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-size:14px}
+#list{flex:1;overflow:auto;padding:4px 16px 16px}
+.item{display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid #243026;font-size:13px}
+.item .th{width:48px;height:48px;border-radius:6px;background:#243026;object-fit:cover;flex:none}
+.item .n{flex:1;min-width:0}
+.item .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .st{color:#9a9;font-size:12px}
+.item.done .st{color:#6ee787}.item.fail .st{color:#ff7b72}
+.item a{color:#58a6ff;font-size:13px}
+.field{margin:10px 0;font-size:13px}
+.pick{display:block;width:100%;margin-top:4px;padding:12px;border-radius:8px;border:1px solid #444;background:#111;color:#eee;font-size:16px;text-align:left}
+dialog{width:min(92vw,420px);border:0;border-radius:12px;background:#1c1c1c;color:#eee;padding:16px}
+dialog::backdrop{background:#000a}
+dialog label{display:block;margin:10px 0;font-size:13px}
+dialog input[type=text]{width:100%;margin-top:4px;padding:10px;border-radius:8px;border:1px solid #444;background:#111;color:#eee;font-size:16px}
+dialog label.row{display:flex;gap:8px;align-items:center}
+menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:12px 0 0}
+menu button{padding:10px 16px;border-radius:8px;border:0;background:#333;color:#eee}
+menu .primary{background:#238636}
+#crumbs{font-size:12px;color:#9ab;margin:6px 0;word-break:break-all}
+#crumbs a{color:#58a6ff;text-decoration:underline}
+#folderList{max-height:45vh;overflow:auto;border:1px solid #333;border-radius:8px}
+#folderList button{display:block;width:100%;text-align:left;padding:12px;background:none;border:0;border-bottom:1px solid #2a2a2a;color:#eee;font-size:16px}
+#folderList .empty{padding:12px;color:#888;font-size:14px}
+#pickMsg{font-size:12px;color:#ff7b72;min-height:16px;margin-top:6px}
