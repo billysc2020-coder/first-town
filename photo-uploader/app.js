@@ -89,18 +89,19 @@ $("send").onclick = async () => {
   $("send").disabled = true;
   let tk;
   try { tk = await getToken(); } catch (e) { say(e.message,"ng"); refresh(); return; }
-  let ok=0, ng=0;
+  let ok=0, ng=0, lastErr="";
   for (const entry of files.filter(x=>x.state!=="done")) {
     const st = entry.el.querySelector(".st"); st.textContent="送信中"; entry.el.classList.remove("err");
     try {
       await uploadOne(entry, tk);
       entry.state="done"; entry.el.classList.add("done"); st.textContent="完了"; entry.el.querySelector(".bar").style.width="100%"; ok++;
     } catch (e) {
-      entry.el.classList.add("err"); st.textContent="失敗"; ng++; say(e.message,"ng");
+      if (e instanceof TypeError) e.message = "通信エラー(" + e.message + ")";
+      entry.el.classList.add("err"); st.textContent="失敗"; ng++; lastErr=e.message; say(e.message,"ng");
       if (/401|403/.test(e.message)) token = null;
     }
   }
-  say(ng ? `${ok}枚完了 / ${ng}枚失敗(再度ボタンで再送)` : `✅ ${ok}枚をアップロードしました`, ng?"ng":"ok");
+  say(ng ? `${ok}枚完了 / ${ng}枚失敗: ${lastErr}` : `✅ ${ok}枚をアップロードしました`, ng?"ng":"ok");
   refresh();
 };
 
