@@ -66,22 +66,23 @@ async function uploadOne(entry, tk) {
   const ts = new Date(file.lastModified || Date.now()).toISOString().replace(/[-:T]/g,"").slice(0,14);
   const ext = (file.name.split(".").pop() || "jpg").toLowerCase();
   const name = `${ts}_${file.name.replace(/\.[^.]+$/,"")}.${ext}`;
-  const init = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true", {
-    method:"POST",
-    headers:{ Authorization:`Bearer ${tk}`, "Content-Type":"application/json; charset=UTF-8",
-              "X-Upload-Content-Type": file.type || "image/jpeg", "X-Upload-Content-Length": String(file.size) },
-    body: JSON.stringify({ name, parents:[folderId] }),
-  });
-  if (!init.ok) throw new Error(`開始失敗 ${init.status}: ${(await init.text()).slice(0,120)}`);
-  const url = init.headers.get("Location");
+  const mime = file.type || "image/jpeg";
+  const body = new Blob([
+    "--pu_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n",
+    JSON.stringify({ name, parents:[folderId] }),
+    `\r\n--pu_boundary\r\nContent-Type: ${mime}\r\n\r\n`,
+    file,
+    "\r\n--pu_boundary--",
+  ]);
   await new Promise((res, rej) => {
     const x = new XMLHttpRequest();
-    x.open("PUT", url);
-    x.setRequestHeader("Content-Type", file.type || "image/jpeg");
+    x.open("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true");
+    x.setRequestHeader("Authorization", `Bearer ${tk}`);
+    x.setRequestHeader("Content-Type", "multipart/related; boundary=pu_boundary");
     x.upload.onprogress = e => { if (e.lengthComputable) el.querySelector(".bar").style.width = (e.loaded/e.total*100)+"%"; };
-    x.onload = () => x.status<300 ? res() : rej(new Error(`送信失敗 ${x.status}`));
-    x.onerror = () => rej(new Error("通信エラー"));
-    x.send(file);
+    x.onload = () => x.status<300 ? res() : rej(new Error(`送信失敗 ${x.status}: ${x.responseText.slice(0,150)}`));
+    x.onerror = () => rej(new Error("通信エラー(ネットワークを確認)"));
+    x.send(body);
   });
 }
 
