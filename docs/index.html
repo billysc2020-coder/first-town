@@ -54,6 +54,10 @@
   .ck { display:flex; align-items:center; gap:6px; }
   #busy span { white-space:pre-line; word-break:break-all; background:#1a2027; padding:14px 20px; border-radius:12px; text-align:center; max-width:80vw; }
   .warn { position:absolute; top:6px; left:6px; z-index:1; background:#ffb020; color:#2a1a00; font-size:12px; font-weight:700; padding:2px 8px; border-radius:999px; }
+  #ready { position:fixed; inset:0; background:rgba(0,0,0,.65); display:none; align-items:center; justify-content:center; z-index:11; }
+  #ready.on { display:flex; }
+  #ready .box { background:#1a2027; border:1px solid var(--line); border-radius:14px; padding:20px; width:min(86vw,340px); display:flex; flex-direction:column; gap:10px; }
+  #ready p { margin:0 0 6px; line-height:1.6; }
   #zoombar { position:absolute; right:10px; bottom:10px; display:flex; flex-direction:column; gap:8px; z-index:2; }
   #zoombar button { padding:8px 12px; background:rgba(26,32,39,.85); font-size:16px; }
   #toast { position:fixed; left:50%; bottom:110px; transform:translateX(-50%); background:#2b343d; color:#fff; padding:10px 16px; border-radius:10px; font-size:14px; max-width:86vw; opacity:0; pointer-events:none; transition:opacity .2s; z-index:10; }
@@ -78,6 +82,12 @@
       <option value="bw">白黒</option>
     </select>
   </div>
+  <div class="opts" id="dirRow" style="display:none">
+    保存先：
+    <button id="pickDir">フォルダを選ぶ</button>
+    <span id="dirName"></span>
+    <button id="clearDir">解除</button>
+  </div>
   <div class="opts" id="pdfOpts">
     PDFの用紙：
     <select id="paper">
@@ -93,6 +103,9 @@
   </div>
   <div class="bar" style="border-top:0;padding-top:0">
     <button class="primary" id="save" disabled>保存する</button>
+  </div>
+  <div class="opts" id="iosHint" style="display:none;font-size:12px;line-height:1.6">
+    保存を押すと共有画面が開きます。PDFは「“ファイル”に保存」（iCloud Driveなど）、JPEGは「画像を保存」で写真アプリに入ります。
   </div>
   <input id="cam" type="file" accept="image/*" capture="environment">
   <input id="pick" type="file" accept="image/*" multiple>
@@ -122,6 +135,7 @@
 </section>
 
 <div id="toast"></div>
+<div id="ready"><div class="box"><p id="readyMsg"></p><button class="primary" id="readyGo">保存・共有する</button><button id="readyNo">やめる</button></div></div>
 <div id="busy"><span id="busyMsg">処理中…</span></div>
 <script src="app.js"></script>
 </body>

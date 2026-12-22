@@ -698,19 +698,77 @@ async function buildPdf(pages, paper) {
   return new Blob(chunks, { type: 'application/pdf' });
 }
 
-/* ---------- ファイル保存（共有シート / 公開ページのダウンロード機能 / 通常ダウンロード） ---------- */
+/* ---------- ファイル保存 ----------
+   優先順: ① 指定した保存先フォルダ(パソコン) → ② 公開ページのダウンロード機能 → ③ 共有シート(スマホ) → ④ 通常のダウンロード */
+
+let saveDir = null;      // 保存先フォルダのハンドル（File System Access API）
+let askTap = null;       // 「準備できました」ボタンを出して、タップを待つ（UI側で設定）
+
+const DB = 'scanpdf', STORE = 'kv';
+function idb(mode, fn) {
+  return new Promise((res, rej) => {
+    const open = indexedDB.open(DB, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore(STORE);
+    open.onerror = () => rej(open.error);
+    open.onsuccess = () => {
+      try {
+        const tx = open.result.transaction(STORE, mode), req = fn(tx.objectStore(STORE));
+        tx.oncomplete = () => res(req && req.result); tx.onerror = () => rej(tx.error);
+      } catch (e) { rej(e); }
+    };
+  });
+}
+const loadSaveDir = () => idb('readonly', st => st.get('dir')).catch(() => null);
+const storeSaveDir = h => idb('readwrite', st => h ? st.put(h, 'dir') : st.delete('dir')).catch(() => {});
+
+// 同名ファイルがあれば -1, -2… を付けて上書きを避ける
+async function uniqueName(dir, name) {
+  const dot = name.lastIndexOf('.'), base = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : '';
+  for (let i = 0; i < 1000; i++) {
+    const cand = i ? `${base}-${i}${ext}` : name;
+    try { await dir.getFileHandle(cand); } catch (e) { if (e.name === 'NotFoundError') return cand; throw e; }
+  }
+  return name;
+}
+
+async function writeToDir(files) {
+  if (!saveDir) return false;
+  let perm = await saveDir.queryPermission({ mode: 'readwrite' });
+  if (perm !== 'granted') perm = await saveDir.requestPermission({ mode: 'readwrite' });
+  if (perm !== 'granted') return false;
+  for (const f of files) {
+    const fh = await saveDir.getFileHandle(await uniqueName(saveDir, f.name), { create: true });
+    const w = await fh.createWritable(); await w.write(f.blob); await w.close();
+  }
+  return true;
+}
 
 async function saveFiles(files /* [{blob,name}] */) {
-  // Claude の公開ページ内ではダウンロード機能を使う
+  // ① 保存先フォルダ
+  if (saveDir) {
+    try { if (await writeToDir(files)) return 'folder'; } catch (e) { console.warn('folder save failed', e); }
+  }
+  // ② Claude の公開ページ内ではダウンロード機能を使う
   if (window.claude && window.claude.use) {
     const dl = await window.claude.use('downloads').catch(() => null);
     if (dl) { for (const f of files) await dl.save({ filename: f.name, data: f.blob }); return 'saved'; }
   }
+  // ③ 共有シート（iPhone では「“ファイル”に保存」「画像を保存」が選べる）
   const fl = files.map(f => new File([f.blob], f.name, { type: f.blob.type }));
   if (navigator.canShare && navigator.canShare({ files: fl })) {
     try { await navigator.share({ files: fl }); return 'shared'; }
-    catch (e) { if (e.name === 'AbortError') return 'cancel'; /* 共有できなければダウンロードへ */ }
+    catch (e) {
+      if (e.name === 'AbortError') return 'cancel';
+      // 変換に時間がかかると、ブラウザが「ユーザー操作の直後ではない」として共有を拒否する。
+      // その場合は確認画面を出し、そのボタンのタップで改めて共有を開く
+      if (e.name === 'NotAllowedError' && askTap) {
+        if (!(await askTap(files.length))) return 'cancel';
+        try { await navigator.share({ files: fl }); return 'shared'; }
+        catch (e2) { if (e2.name === 'AbortError') return 'cancel'; }
+      }
+    }
   }
+  // ④ 通常のダウンロード
   for (const f of files) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(f.blob); a.download = f.name;
@@ -1038,7 +1096,7 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
         files.push({ blob: p.blob, name });
       }
     }, 'JPEGを作成中…');
-    try { const r = await saveFiles(files); if (r !== 'cancel') toast(`JPEGを${files.length}枚保存しました`); }
+    try { const r = await saveFiles(files); if (r !== 'cancel') toast(r === 'folder' ? `JPEG ${files.length}枚を「${saveDir.name}」に保存しました` : `JPEGを${files.length}枚保存しました`); }
     catch (e) { toast('保存できませんでした'); }
   }
 
@@ -1048,6 +1106,33 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
   document.querySelectorAll('input[name=fmt]').forEach(r => r.onchange = syncFmt);
   $('save').onclick = () => fmt() === 'pdf' ? savePdf() : exportJpeg(pages);
   syncFmt();
+
+  // 保存先フォルダ（パソコンの Chrome / Edge）。公開ページの枠内（claude.ai）では使えないので隠す
+  const canPickDir = 'showDirectoryPicker' in window && !window.claude && window.top === window;
+  if (canPickDir) {
+    $('dirRow').style.display = 'flex';
+    const showDir = () => { $('dirName').textContent = saveDir ? `「${saveDir.name}」` : '指定なし（ブラウザの保存先）'; $('clearDir').style.display = saveDir ? '' : 'none'; };
+    $('pickDir').onclick = async () => {
+      try { saveDir = await window.showDirectoryPicker({ id: 'scanpdf', mode: 'readwrite' }); storeSaveDir(saveDir); showDir(); toast(`保存先を「${saveDir.name}」にしました`); }
+      catch (e) { if (e.name !== 'AbortError') toast('フォルダを選べませんでした'); }
+    };
+    $('clearDir').onclick = () => { saveDir = null; storeSaveDir(null); showDir(); };
+    loadSaveDir().then(h => { if (h) { saveDir = h; } showDir(); });
+    showDir();
+  }
+
+  // iPhone / iPad: 共有シートの使い方を案内
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (isIOS) $('iosHint').style.display = 'block';
+
+  // 共有シートが「操作の直後でない」と拒否されたとき、ボタンをタップしてもらう確認画面
+  askTap = n => new Promise(res => {
+    $('readyMsg').textContent = `${n}件のファイルができました。下のボタンを押して保存・共有してください。`;
+    $('ready').classList.add('on');
+    const done = v => { $('ready').classList.remove('on'); res(v); };
+    $('readyGo').onclick = () => done(true);
+    $('readyNo').onclick = () => done(false);
+  });
 
   /* --- PDF 出力（OCR は任意） --- */
   async function savePdf() {
@@ -1073,7 +1158,7 @@ if (typeof document !== 'undefined' && document.getElementById('home')) {
       toast('文字認識に失敗しました。OCRをオフにして再試行してください');
       return;
     }
-    try { const r = await saveFiles([{ blob, name: `scan-${stamp()}.pdf` }]); if (r !== 'cancel') toast('PDFを保存しました'); }
+    try { const r = await saveFiles([{ blob, name: `scan-${stamp()}.pdf` }]); if (r !== 'cancel') toast(r === 'folder' ? `PDFを「${saveDir.name}」に保存しました` : 'PDFを保存しました'); }
     catch (e) { toast('保存をキャンセルしました'); }
   }
 
